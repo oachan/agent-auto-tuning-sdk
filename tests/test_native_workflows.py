@@ -13,7 +13,7 @@ from agent_auto_tuning.commands import load_json, sha256, write_json
 from agent_auto_tuning.history import load_history, task_digest
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = ROOT / "examples/ledger"
+EXAMPLE = ROOT / "agent_auto_tuning/ledger_example"
 ENGINE_ENV = {
     "harness2": "AGENT_TUNE_TEST_HARNESS2",
     "wikiskill": "AGENT_TUNE_TEST_WIKISKILL",
@@ -77,6 +77,29 @@ class NativeWorkflowTest(unittest.TestCase):
                 self.assertGreater(row[name]["run"]["seconds"], 0)
                 self.assertIsNotNone(row[name]["behavior"])
         return result
+
+    def test_starter_runs_both_engines_with_builtin_evaluation(self):
+        for engine, variable in ENGINE_ENV.items():
+            with self.subTest(engine=engine):
+                source = os.environ.get(variable)
+                if not source:
+                    self.skipTest(f"Set {variable} to the pinned checkout")
+                directory = self.root / engine
+                config = self.cli("init", "--directory", directory, "--engine-source", source).stdout.strip()
+                check = json.loads(self.cli("check", "--engine", engine, "--config", config).stdout)
+                self.assertEqual(check["task_counts"], {"train": 2, "validation": 1, "holdout": 2})
+                self.assertFalse((directory / "runs").exists())
+                root, report = self.run_engine(engine, config)
+                self.assertEqual(report["status"], "complete")
+                status = json.loads(self.cli("status", "--run", root).stdout)
+                self.assertGreater(status["lesson_count"], 0)
+                self.assertFalse(status["evaluations"])
+                result = self.cli("evaluate", "--run", root, "--candidate", status["candidates"][-1])
+                evaluation = load_json(result.stdout.strip())
+                self.assertEqual(evaluation["evaluator"]["version"], "json-fields-v1")
+                self.assertEqual([case["comparison"] for case in evaluation["cases"]], ["improved", "unchanged"])
+                self.assertEqual(evaluation["cases"][0]["baseline"]["status"], "wrong_answer")
+                self.assertEqual(evaluation["cases"][0]["candidate"]["status"], "scored")
 
     def test_harness2_probes_reviews_a_cited_lesson_and_applies(self):
         config = self.config("harness2")

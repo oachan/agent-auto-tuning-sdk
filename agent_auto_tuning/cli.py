@@ -14,14 +14,11 @@ from pathlib import Path
 from .adoption import apply
 from .artifacts import candidate_diff, choose_candidate, fingerprint, native_artifacts
 from .commands import load_json, sha256, write_json
-from .evaluation import evaluate
+from .evaluation import evaluate, validate_references
 from .history import draft_lessons, load_history
 from .experiment import _manifest
+from .setup import ENGINES, init_example, install_engine, verify_checkout
 
-ENGINES = {
-    "harness2": ("6868817518876de8fd170c6a8354daca273b6191", "harness2", "."),
-    "wikiskill": ("da6984caca09d5f81b2336cf3067b59c0c18bb1e", "wikiskill", "src"),
-}
 SPLITS = ("train", "validation", "holdout")
 
 
@@ -53,18 +50,9 @@ def load_tasks(path):
 
 
 def load_engine(engine, source):
-    revision, package, module_root = ENGINES[engine]
+    _, package, module_root, _ = ENGINES[engine]
     source = Path(source).resolve(strict=True)
-    result = subprocess.run(
-        ["git", "-C", str(source), "rev-parse", "HEAD"],
-        capture_output=True, text=True, check=True,
-    )
-    changes = subprocess.run(
-        ["git", "-C", str(source), "status", "--porcelain"],
-        capture_output=True, text=True, check=True,
-    )
-    if result.stdout.strip() != revision or changes.stdout:
-        raise ValueError(f"Use a clean {engine} checkout at {revision}")
+    revision = verify_checkout(engine, source)
     module_path = source / module_root
     sys.path.insert(0, str(module_path))
     native = importlib.import_module(package)
@@ -107,7 +95,7 @@ def load_settings(config, engine):
     return settings
 
 
-def run_experiment(config, engine):
+def prepare_experiment(config, engine):
     settings = load_settings(config, engine)
     project = Path(settings["project"])
     output = Path(settings["output_dir"])
@@ -123,6 +111,24 @@ def run_experiment(config, engine):
         raise ValueError("Pinned Harness² runs fresh probes and has no historical trace ingest")
     history = load_history(settings["trace_jsonl"], tasks["train"]) if settings.get("trace_jsonl") else {}
     adapter, revision = (None, None) if history_only else load_engine(engine, settings["engine_source"])
+    references = None
+    if settings.get("evaluation_references"):
+        references = load_json(settings["evaluation_references"])
+        if not isinstance(references, dict):
+            raise ValueError("evaluation_references must map holdout task IDs to private values")
+        if not settings.get("evaluation_command"):
+            validate_references(tasks["holdout"], references)
+    if adapter:
+        entry = project / ("harness/systemprompt.md" if engine == "harness2" else "SKILL.md")
+        if not entry.is_file():
+            raise ValueError(f"Missing initial Harness or Skill: {entry}")
+    return settings, tasks, history, adapter, revision, references
+
+
+def run_experiment(config, engine):
+    settings, tasks, history, adapter, revision, references = prepare_experiment(config, engine)
+    project = Path(settings["project"])
+    output = Path(settings["output_dir"])
     before = _manifest(project)
     root = output / uuid.uuid4().hex
     root.mkdir(parents=True)
@@ -145,15 +151,12 @@ def run_experiment(config, engine):
     report["task_snapshot_sha256"] = sha256(root / "tasks.json")
     if history:
         write_json(root / "history.json", history)
-    if settings.get("evaluation_references"):
-        references = load_json(settings["evaluation_references"])
-        if not isinstance(references, dict):
-            raise ValueError("evaluation_references must map holdout task IDs to private values")
+    if references is not None:
         write_json(root / "evaluation-references.json", references)
         report["reference_snapshot_sha256"] = sha256(root / "evaluation-references.json")
 
     try:
-        if history_only:
+        if adapter is None:
             report["status"] = draft_lessons(native, settings, history, initial)
             report["effectiveness"] = "unverified"
         else:
@@ -177,6 +180,15 @@ def run_experiment(config, engine):
 def _review(args):
     root = args.run.resolve(strict=True)
     report = load_json(root / "report.json")
+    if args.action == "status":
+        candidates, lessons = native_artifacts(root, report)
+        print(json.dumps({
+            "run_id": report["run_id"], "engine": report["engine"],
+            "status": report["status"], "error": report.get("error"),
+            "candidates": [item["id"] for item in candidates], "lesson_count": len(lessons),
+            "evaluations": sorted(str(path) for path in (root / "evaluations").glob("*/report.json")),
+        }, ensure_ascii=False, indent=2))
+        return 0
     if args.action == "lesson":
         _, lessons = native_artifacts(root, report)
         if args.lesson_action == "inspect":
@@ -209,9 +221,19 @@ def _review(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="agent-tune", description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    run = sub.add_parser("run")
-    run.add_argument("--engine", choices=ENGINES, required=True)
-    run.add_argument("--config", type=Path, required=True)
+    install = sub.add_parser("install-engine", help="Download a pinned native engine")
+    install.add_argument("engine", choices=ENGINES)
+    install.add_argument("--directory", type=Path, required=True)
+    init = sub.add_parser("init", help="Copy a runnable local ledger example")
+    init.add_argument("--directory", type=Path, required=True)
+    init.add_argument("--engine-source", type=Path, required=True)
+    init.add_argument("--editor-variant", choices=("candidate", "tie"), default="candidate")
+    for action in ("run", "check"):
+        command = sub.add_parser(action)
+        command.add_argument("--engine", choices=ENGINES, required=True)
+        command.add_argument("--config", type=Path, required=True)
+    status = sub.add_parser("status", help="List run outputs and candidate IDs")
+    status.add_argument("--run", type=Path, required=True)
     lesson = sub.add_parser("lesson").add_subparsers(dest="lesson_action", required=True)
     for action in ("list", "inspect", "export"):
         command = lesson.add_parser(action)
@@ -228,6 +250,17 @@ def main(argv=None):
             command.add_argument("--target", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.action == "install-engine":
+            print(install_engine(args.engine, args.directory))
+            return 0
+        if args.action == "init":
+            print(init_example(args.directory, args.engine_source, args.editor_variant))
+            return 0
+        if args.action == "check":
+            _, tasks, _, _, revision, _ = prepare_experiment(args.config, args.engine)
+            print(json.dumps({"engine": args.engine, "revision": revision,
+                              "task_counts": {split: len(rows) for split, rows in tasks.items()}}))
+            return 0
         if args.action != "run":
             return _review(args)
         root, report = run_experiment(args.config, args.engine)

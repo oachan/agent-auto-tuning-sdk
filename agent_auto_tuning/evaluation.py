@@ -53,6 +53,32 @@ def _check_evidence_refs(refs, run_id, trace_jsonl):
     return refs
 
 
+def _reference_verdict(output, expected, event):
+    try:
+        actual = json.loads(output)
+    except ValueError:
+        actual = None
+    matched = [
+        key for key, value in expected.items()
+        if isinstance(actual, dict) and key in actual
+        and json.dumps(actual[key], sort_keys=True) == json.dumps(value, sort_keys=True)
+    ]
+    correct = len(matched) == len(expected)
+    return {
+        "score": float(correct), "success": correct,
+        "quality": {"matched_fields": matched, "expected_fields": list(expected)},
+        "behavior": {"harness_loaded": True},
+        "evidence_refs": [{"run_id": event["run_id"], "step_id": event["step_id"]}],
+    }
+
+
+def validate_references(tasks, references):
+    missing = [task["id"] for task in tasks
+               if not isinstance(references.get(task["id"]), dict) or not references[task["id"]]]
+    if missing:
+        raise ValueError("Expected JSON fields are required for holdout tasks: " + ", ".join(missing))
+
+
 def _scored_case(root, report, candidate, name, task, folder, references):
     settings = report["settings"]
     workspace = folder / "workspace"
@@ -72,23 +98,30 @@ def _scored_case(root, report, candidate, name, task, folder, references):
     if version["status"] != "confirmed":
         return {**value, "status": "harness_unverified"}
 
-    scorer_workspace = folder / "evaluation-workspace"
-    scorer_workspace.mkdir()
     trace_jsonl = read_text(run["trace"])
-    scoring = invoke(
-        settings["evaluation_command"],
-        {
-            "task": task, "output": read_text(run["stdout"]), "reference": references.get(task["id"]),
-            "execution": {
-                "run_id": run["run_id"], "harness_sha256": version["expected_sha256"],
-                "trace_jsonl": trace_jsonl,
-            },
-        },
-        scorer_workspace, folder / "scorer", timeout=settings["timeout"],
-    )
-    value["evaluation"] = scoring
+    output = read_text(run["stdout"])
     try:
-        verdict = response(scoring)
+        if settings.get("evaluation_command"):
+            scorer_workspace = folder / "evaluation-workspace"
+            scorer_workspace.mkdir()
+            scoring = invoke(
+                settings["evaluation_command"],
+                {
+                    "task": task, "output": output, "reference": references.get(task["id"]),
+                    "execution": {
+                        "run_id": run["run_id"], "harness_sha256": version["expected_sha256"],
+                        "trace_jsonl": trace_jsonl,
+                    },
+                },
+                scorer_workspace, folder / "scorer", timeout=settings["timeout"],
+            )
+            value["evaluation"] = scoring
+            verdict = response(scoring)
+        else:
+            verdict = _reference_verdict(output, references[task["id"]], version["event"])
+            path = folder / "evaluation.json"
+            write_json(path, verdict)
+            value["evaluation"] = {"kind": "json-fields", "output": str(path)}
         score = verdict["score"]
         success = verdict.get("success")
         evidence_refs = _check_evidence_refs(verdict.get("evidence_refs", []), run["run_id"], trace_jsonl)
@@ -139,8 +172,8 @@ def evaluate(root, report, candidate, repeats=1):
     if checksum and sha256(snapshot) != checksum:
         raise ValueError("Task snapshot changed since the experiment")
     tasks = load_json(snapshot)["holdout"]
-    if not tasks or not report["settings"].get("evaluation_command"):
-        raise ValueError("Evaluation requires holdout tasks and an independent evaluation_command")
+    if not tasks:
+        raise ValueError("Evaluation requires holdout tasks")
     if repeats < 1:
         raise ValueError("Evaluation repeats must be positive")
     reference_file = root / "evaluation-references.json"
@@ -148,6 +181,9 @@ def evaluate(root, report, candidate, repeats=1):
     if checksum and sha256(reference_file) != checksum:
         raise ValueError("Private reference snapshot changed since the experiment")
     references = load_json(reference_file) if reference_file.is_file() else {}
+    command = report["settings"].get("evaluation_command")
+    if not command:
+        validate_references(tasks, references)
     direction = report["settings"].get("evaluation_direction", "maximize")
     folder = root / "evaluations" / uuid.uuid4().hex
     folder.mkdir(parents=True)
@@ -178,8 +214,8 @@ def evaluate(root, report, candidate, repeats=1):
         "benchmark_revision": task_digest(tasks),
         "private_reference_revision": sha256(reference_file) if reference_file.is_file() else None,
         "evaluator": {
-            "command": report["settings"]["evaluation_command"],
-            "version": report["settings"].get("evaluation_version"),
+            "command": command,
+            "version": report["settings"].get("evaluation_version") if command else "json-fields-v1",
         },
         "paired_comparisons": len(paired),
         "improvement_range": [min(paired), max(paired)] if paired else None,

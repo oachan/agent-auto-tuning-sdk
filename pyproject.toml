@@ -12,3 +12,7 @@ agent-tune = "agent_auto_tuning.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["agent_auto_tuning*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+agent_auto_tuning = ["ledger_example/*.py", "ledger_example/*.json", "ledger_example/project/*.md", "ledger_example/project/harness/*.md"]

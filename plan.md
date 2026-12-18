@@ -1,6 +1,6 @@
 # Agent Auto-Tuning SDK 實作計畫
 
-以 [實作意圖](intent.md) 與 [規格](spec.md) 為準。已完成本機 MVP 流程與雙引擎端到端驗證。共同驗收仍待 Trace Normalization SDK 的實際輸出與 Evaluation SDK 的可呼叫入口。重跑方式見 [README](README.md)。
+以 [實作意圖](intent.md) 與 [規格](spec.md) 為準。獨立 MVP 使用內建 JSON 欄位評估、本機 Trace 與釘選引擎。跨 SDK 驗收需要 Trace Normalization SDK 的實際輸出與 Evaluation SDK 的可呼叫入口。重跑方式見 [README](README.md)。
 
 ## 1. 驗證命令接入與工作目錄隔離
 
@@ -32,3 +32,10 @@
 - [ ] 以正式 Evaluation SDK 實際呼叫 `evaluate`，驗證其品質、行為及逐任務證據的映射。對應 `EVAL-1`。
 
 先以基準與候選對照檢查 Harness 整體改善。後續以空白及既有經驗庫比較跨任務累積的收益，再視引擎能力決定是否做單條 Lesson 消融。
+
+
+## 獨立產品驗收
+
+- [x] 從安裝後的 CLI 取得釘選引擎，初始化可編輯的本機範例，並在執行前檢查設定。
+- [x] 以同一套 CLI 跑完兩套引擎。可查詢 Lesson、列出候選版本、查看差異，以及用內建評估器跑保留集。
+- [x] 保留以外部命令評估、自訂 Agent 和編輯器、匯入歷史 JSONL 與明確採用候選的介面。
