@@ -1,0 +1,13 @@
+{
+  "train": [
+    {"id":"ledger-train-1","instruction":"求出含退款在內的台幣交易淨額。","input":{"amounts":[120,-20,6]}},
+    {"id":"ledger-train-2","instruction":"求出含退款在內的台幣交易淨額。","input":{"amounts":[43,-7,-5]}}
+  ],
+  "validation": [
+    {"id":"ledger-validation-1","instruction":"求出含退款在內的台幣交易淨額。","input":{"amounts":[55,-15,7]}}
+  ],
+  "holdout": [
+    {"id":"ledger-holdout-1","instruction":"求出含退款在內的台幣交易淨額。","input":{"amounts":[80,-21,5]}},
+    {"id":"ledger-holdout-2","instruction":"加總台幣交易。","input":{"amounts":[3,5,8]}}
+  ]
+}
