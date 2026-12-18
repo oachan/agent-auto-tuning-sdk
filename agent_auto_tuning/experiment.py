@@ -5,10 +5,11 @@ import hashlib
 import json
 import os
 import shutil
-import stat
 import subprocess
 import uuid
 from pathlib import Path
+
+from .runtime.workspace import workspace_manifest
 
 HARNESS = "harness.json"
 KNOWLEDGE = "knowledge"
@@ -16,24 +17,6 @@ KNOWLEDGE = "knowledge"
 
 def _digest(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def _manifest(root):
-    """Describe workspace contents without following links to shared state."""
-    entries = {}
-    for path in sorted(root.rglob("*")):
-        mode = path.lstat().st_mode
-        name = path.relative_to(root).as_posix()
-        if stat.S_ISDIR(mode):
-            entries[name] = {"mode": stat.S_IMODE(mode)}
-        elif stat.S_ISREG(mode):
-            entries[name] = {
-                "mode": stat.S_IMODE(mode),
-                "sha256": _digest(path.read_bytes()),
-            }
-        else:
-            raise ValueError(f"Workspace entry must be a regular file or directory: {path}")
-    return entries
 
 
 def _harness_info(data):
@@ -126,7 +109,7 @@ def run_experiment(command, task, source, candidate_harness, output_dir):
     if output_dir == source or source in output_dir.parents:
         raise ValueError("output_dir must be outside the source workspace")
 
-    before = _manifest(source)
+    before = workspace_manifest(source)
     if not (source / KNOWLEDGE).is_dir():
         raise ValueError("source must contain a knowledge directory")
     baseline_bytes = (source / HARNESS).read_bytes()
@@ -148,7 +131,7 @@ def run_experiment(command, task, source, candidate_harness, output_dir):
     baseline_snapshot = baseline / "initial"
     shutil.copytree(source, baseline_snapshot)
     if (
-        _manifest(baseline_snapshot) != before
+        workspace_manifest(baseline_snapshot) != before
         or (baseline_snapshot / HARNESS).read_bytes() != baseline_bytes
     ):
         raise ValueError("Source workspace changed while creating the baseline snapshot")
@@ -170,7 +153,7 @@ def run_experiment(command, task, source, candidate_harness, output_dir):
         name: _execute(command, task_bytes, experiment / name, expected)
         for name, expected in versions.items()
     }
-    source_preserved = before == _manifest(source)
+    source_preserved = before == workspace_manifest(source)
     report = {
         "experiment_id": experiment_id,
         "command": command,

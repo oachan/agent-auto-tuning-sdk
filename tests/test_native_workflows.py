@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_auto_tuning.commands import load_json, sha256, write_json
+from agent_auto_tuning.runtime.commands import load_json, sha256, write_json
 from agent_auto_tuning.history import load_history, task_digest
 
 ROOT = Path(__file__).resolve().parents[1]

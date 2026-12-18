@@ -1,6 +1,6 @@
 # Agent Auto-Tuning SDK 實作計畫
 
-以 [實作意圖](intent.md) 與 [規格](spec.md) 為準。獨立 MVP 使用內建 JSON 欄位評估、本機 Trace 與釘選引擎。跨 SDK 驗收需要 Trace Normalization SDK 的實際輸出與 Evaluation SDK 的可呼叫入口。重跑方式見 [README](README.md)。
+以 [實作意圖](intent.md) 與 [規格](spec.md) 為準。獨立 MVP 使用內建 JSON 欄位評估、本機 Trace 與釘選引擎。跨 SDK 驗收需要 Trace Normalization SDK 的實際輸出與 Evaluation SDK 的可呼叫入口。重跑方式見 [README](../README.md)。
 
 ## 1. 驗證命令接入與工作目錄隔離
 

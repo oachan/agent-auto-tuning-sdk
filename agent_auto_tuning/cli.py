@@ -11,13 +11,14 @@ import uuid
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from .adoption import apply
-from .artifacts import candidate_diff, choose_candidate, fingerprint, native_artifacts
-from .commands import load_json, sha256, write_json
-from .evaluation import evaluate, validate_references
-from .history import draft_lessons, load_history
-from .experiment import _manifest
-from .setup import ENGINES, init_example, install_engine, verify_checkout
+from .engines.install import ENGINES, install_engine, verify_checkout
+from .review.adoption import apply
+from .review.artifacts import candidate_diff, choose_candidate, fingerprint, native_artifacts
+from .review.evaluation import evaluate, validate_references
+from .runtime.commands import load_json, sha256, write_json
+from .runtime.history import draft_lessons, load_history
+from .runtime.workspace import workspace_manifest
+from .setup import init_example
 
 SPLITS = ("train", "validation", "holdout")
 
@@ -58,7 +59,7 @@ def load_engine(engine, source):
     native = importlib.import_module(package)
     if module_path not in Path(native.__file__).resolve().parents:
         raise ValueError(f"{engine} imported from a different location")
-    return importlib.import_module(f".{engine}_adapter", __package__), revision
+    return importlib.import_module(f".engines.{engine}_adapter", __package__), revision
 
 
 def load_settings(config, engine):
@@ -129,12 +130,12 @@ def run_experiment(config, engine):
     settings, tasks, history, adapter, revision, references = prepare_experiment(config, engine)
     project = Path(settings["project"])
     output = Path(settings["output_dir"])
-    before = _manifest(project)
+    before = workspace_manifest(project)
     root = output / uuid.uuid4().hex
     root.mkdir(parents=True)
     initial = root / "initial-project"
     shutil.copytree(project, initial)
-    if _manifest(initial) != before:
+    if workspace_manifest(initial) != before:
         raise ValueError("Project changed during snapshot")
     native = root / "native"
     native.mkdir()
@@ -172,7 +173,7 @@ def run_experiment(config, engine):
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         report["status"] = "failed"
         report["error"] = str(exc)
-    report["source_preserved"] = _manifest(project) == before
+    report["source_preserved"] = workspace_manifest(project) == before
     write_json(root / "report.json", report)
     return root, report
 
@@ -206,7 +207,7 @@ def _review(args):
         return 0
 
     initial = root / report["initial_project"]
-    if _manifest(initial) != report["initial_manifest"]:
+    if workspace_manifest(initial) != report["initial_manifest"]:
         raise ValueError("Initial project snapshot changed since the experiment")
     candidate = choose_candidate(root, report, args.candidate)
     if args.action == "diff":

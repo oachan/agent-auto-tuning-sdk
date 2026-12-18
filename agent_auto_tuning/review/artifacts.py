@@ -5,8 +5,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from .commands import load_json, read_text, sha256
-from .experiment import _manifest
+from ..runtime.commands import load_json, read_text, sha256
+from ..runtime.workspace import workspace_manifest
 
 
 def _ref(root, path):
@@ -187,7 +187,7 @@ def native_artifacts(root, report):
 def fingerprint(path):
     if path.is_symlink():
         raise ValueError("Harness path cannot be a symbolic link")
-    return _manifest(path) if path.is_dir() else sha256(path)
+    return workspace_manifest(path) if path.is_dir() else sha256(path)
 
 
 def choose_candidate(root, report, candidate_id):

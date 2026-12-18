@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_auto_tuning.commands import load_json, write_json
-from agent_auto_tuning.evaluation import evaluate
+from agent_auto_tuning.runtime.commands import load_json, write_json
+from agent_auto_tuning.review.evaluation import evaluate
 
 
 class EvaluationTest(unittest.TestCase):

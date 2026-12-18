@@ -4,8 +4,8 @@ import shutil
 
 from wikiskill import product, product_views
 
-from .commands import harness_evidence, invoke, load_json, read_text, response, sha256, write_json
-from .history import materialize_history
+from ..runtime.commands import harness_evidence, invoke, load_json, read_text, response, sha256, write_json
+from ..runtime.history import materialize_history
 
 
 def run(root, settings, tasks, project):

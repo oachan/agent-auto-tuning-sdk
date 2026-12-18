@@ -10,8 +10,8 @@ from harness2.core.schedule import mode_token, run_domain
 from harness2.core.spec import BenchPrompts, BenchSpec, ChannelSpec
 from harness2.substrate.opencode import OpencodeSubstrate
 
-from .commands import harness_evidence, invoke, read_text, response, write_json
-from .experiment import _manifest
+from ..runtime.commands import harness_evidence, invoke, read_text, response, write_json
+from ..runtime.workspace import workspace_manifest
 
 
 class CommandEditor(Proposer):
@@ -87,7 +87,7 @@ class CommandBenchmark:
         installed = workspace / ".agent-tune-harness"
         shutil.copytree(harness_dir or self.initial, installed)
         harness_file = installed / "systemprompt.md"
-        manifest = _manifest(installed)
+        manifest = workspace_manifest(installed)
         expected = harness_file.read_bytes()
         task = {**self.items[task_id], "harness_file": ".agent-tune-harness/systemprompt.md"}
         execution = invoke(

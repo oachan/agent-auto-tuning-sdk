@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from .artifacts import fingerprint
-from .commands import write_json
+from ..runtime.commands import write_json
 
 
 def apply(root, report, candidate, target):

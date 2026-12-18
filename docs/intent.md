@@ -20,5 +20,5 @@ Agent 執行後留下 Trace、引擎產物和評估結果，開發者需要沿�
 ## 來源與後續文件
 
 - [Notion 設計規格](https://app.notion.com/p/4393fec3cd3781c09fcecbf9a8e44f23)
-- [Evaluation SDK 設計](https://app.notion.com/p/3e93fec3cd3781fc9e01d2b6abff5150) · [本機 Agent Eval 技術設計](../agent-eval/technical-design.md)
+- [Evaluation SDK 設計](https://app.notion.com/p/3e93fec3cd3781fc9e01d2b6abff5150) · [本機 Agent Eval 技術設計](../../agent-eval/technical-design.md)
 - [規格與驗收](spec.md) · [實作計畫](plan.md)

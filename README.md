@@ -4,6 +4,8 @@
 
 [Notion 設計規格](https://app.notion.com/p/4393fec3cd3781c09fcecbf9a8e44f23) · [Evaluation SDK 設計](https://app.notion.com/p/3e93fec3cd3781fc9e01d2b6abff5150)
 
+[實作意圖](docs/intent.md) · [規格與驗收](docs/spec.md) · [實作計畫](docs/plan.md)
+
 ## 快速開始
 
 需要 Python 3.12 和 Git。使用以下指令安裝 SDK、取得指定版本的 WikiSkill，並跑本機帳務範例。下載完成後，範例可離線重跑，無須 API 金鑰。
@@ -30,6 +32,29 @@ run=$(.venv/bin/agent-tune run --engine wikiskill --config "$config")
 
 用 `lesson inspect --run "$run" <lesson-id>` 查看來源 Trace、步驟與候選。審閱和評估後，可先複製範例的 `ledger/project/`，再執行 `agent-tune apply --run "$run" --target /path/to/copy`。套用時比對目標 Harness 是否仍是當初的版本，成功後保留原版和採用收據。
 
+### 從 wheel 安裝
+
+維護者可在專案根目錄執行 `uv build --wheel`，從 `dist/` 取得 wheel。使用者收到檔案後可直接安裝。
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install ./agent_auto_tuning_sdk-0.1.0-py3-none-any.whl
+.venv/bin/agent-tune --help
+```
+
+wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，使用 Git 執行 `agent-tune install-engine` 下載，或在 `init --engine-source` 指定已取得的 checkout。
+
+### 程式碼結構
+
+| 位置 | 職責 |
+| --- | --- |
+| `agent_auto_tuning/engines/` | 原生引擎版本、安裝與 Harness²／WikiSkill adapter |
+| `agent_auto_tuning/runtime/` | 命令執行、工作區快照與歷史 Trace 匯入 |
+| `agent_auto_tuning/review/` | Lesson 與候選差異讀取、獨立評估、候選採用 |
+| `agent_auto_tuning/ledger_example/` | 隨套件安裝的可執行帳務範例 |
+
+`agent_auto_tuning/cli.py` 是 `agent-tune` 的命令入口，`setup.py` 負責初始化範例。
+
 ### 命令與資料契約
 
 - 設定檔提供 `project`、`tasks`、`engine_source`、`output_dir`、`agent_command` 和 `editor_command`。每組命令用 argv 陣列與 JSON stdin。腳本使用絕對路徑，或放在各自的命令工作目錄。Harness² 初始元件放在 `project/harness/`，WikiSkill 初始 Skill 放在 `project/SKILL.md`。任務的 `harness_file` 指向當次工作目錄內的實際載入入口。
@@ -37,7 +62,7 @@ run=$(.venv/bin/agent-tune run --engine wikiskill --config "$config")
 - WikiSkill 使用 `selection_command` 對 `validation` 任務的輸出評分，原生控制器執行採用或保留原版。共同的 `evaluation_command` 另在保留集執行，收到任務、輸出、Trace 和選填的私有參考答案。回傳有限數值 `score`，可附 `success`、`feedback`、`quality`、`behavior`、`evidence_refs`。使用 `evaluation_version` 記錄評估器版本。若回傳 `evidence_refs`，每筆需用 `run_id` 與 `step_id` 指向當次 Trace 的唯一事件，無法核對時記為評估錯誤。命令如在 JSON stdout 回傳 `usage.cost_usd`，報告會列出成本與覆蓋率，保留未知值。
 - `trace_jsonl` 接收由外部正規化後整理的歷史紀錄，每行含 `task_id`、`task_sha256`、`harness_sha256`、`run_id`、`source`（`provider` 與 `ref`）、`stdout` 及 `events`。`task_sha256` 依 `history.task_digest` 計算。同批紀錄使用同一個來源 provider。每個事件帶相符的 run ID 與唯一的 step ID，並含可核對 Harness 雜湊的載入事件。WikiSkill 第一輪可用相符歷史結果代替訓練重跑。設定 `history_only: true` 時，編輯器可從歷史資料產生草稿，改善成效標為待驗證。正式 Trace Normalization SDK 的輸出映射和 Langfuse 真實資料尚待整合測試。 [Trace Normalization SDK 設計](https://app.notion.com/p/4393fec3cd378132beb6caecfcbe7a7f)
 
-內建評估器讀取 `evaluation_references`，逐題核對 stdout JSON 的指定欄位。所有指定欄位相符得 1 分，其他欄位可省略驗證。保留集與參考答案獨立於引擎訓練。設定 `evaluation_command` 時可改用自訂評估器。正式跨 SDK 驗收仍列在 [實作計畫](plan.md)。
+內建評估器讀取 `evaluation_references`，逐題核對 stdout JSON 的指定欄位。所有指定欄位相符得 1 分，其他欄位可省略驗證。保留集與參考答案獨立於引擎訓練。設定 `evaluation_command` 時可改用自訂評估器。正式跨 SDK 驗收仍列在 [實作計畫](docs/plan.md)。
 
 ```sh
 AGENT_TUNE_TEST_HARNESS2=/path/to/harness2 \

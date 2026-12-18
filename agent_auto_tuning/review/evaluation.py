@@ -2,12 +2,12 @@
 
 import json
 import math
-from collections import Counter
 import shutil
 import uuid
+from collections import Counter
 
-from .commands import harness_evidence, invoke, load_json, read_text, response, sha256, write_json
-from .history import task_digest
+from ..runtime.commands import harness_evidence, invoke, load_json, read_text, response, sha256, write_json
+from ..runtime.history import task_digest
 
 
 def _cost(path):
