@@ -1,0 +1,94 @@
+{
+  "train": [
+    {
+      "id": "train1",
+      "instruction": "Poll until done or failed. Report the first terminal result, or pending when exhausted.",
+      "input": {
+        "states": [
+          "done",
+          "done"
+        ]
+      }
+    },
+    {
+      "id": "train2",
+      "instruction": "Poll until done or failed. Report the first terminal result, or pending when exhausted.",
+      "input": {
+        "states": [
+          "pending",
+          "done",
+          "done"
+        ]
+      }
+    }
+  ],
+  "validation": [
+    {
+      "id": "valid",
+      "instruction": "Poll until done or failed. Report the first terminal result, or pending when exhausted.",
+      "input": {
+        "states": [
+          "failed",
+          "failed"
+        ]
+      }
+    }
+  ],
+  "holdout": [
+    {
+      "id": "instant",
+      "instruction": "Poll until done or failed. Report the first terminal result, or pending when exhausted.",
+      "input": {
+        "states": [
+          "done",
+          "done",
+          "done"
+        ]
+      }
+    },
+    {
+      "id": "wait",
+      "instruction": "Poll until done or failed. Report the first terminal result, or pending when exhausted.",
+      "input": {
+        "states": [
+          "pending",
+          "pending",
+          "done",
+          "done"
+        ]
+      }
+    },
+    {
+      "id": "limit",
+      "instruction": "Poll until done or failed. Report the first terminal result, or pending when exhausted.",
+      "input": {
+        "states": [
+          "pending",
+          "pending",
+          "pending"
+        ]
+      }
+    },
+    {
+      "id": "error",
+      "instruction": "Poll until done or failed. Report the first terminal result, or pending when exhausted.",
+      "input": {
+        "states": [
+          "pending",
+          "failed",
+          "failed"
+        ]
+      }
+    },
+    {
+      "id": "last",
+      "instruction": "Poll until done or failed. Report the first terminal result, or pending when exhausted.",
+      "input": {
+        "states": [
+          "pending",
+          "done"
+        ]
+      }
+    }
+  ]
+}

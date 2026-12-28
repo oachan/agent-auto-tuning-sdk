@@ -20,8 +20,10 @@ run=$(.venv/bin/agent-tune run --engine wikiskill --config "$config")
 .venv/bin/agent-tune status --run "$run"
 .venv/bin/agent-tune lesson list --run "$run"
 .venv/bin/agent-tune diff --run "$run"
-.venv/bin/agent-tune evaluate --run "$run"
+.venv/bin/agent-tune evaluate --run "$run" --summary
 ```
+
+範例預期第一題 improved、第二題 unchanged，配對數 2/2。完整報告路徑印在 stdout。接入自己的 Agent 前請讀 [接入指南](agent_auto_tuning/ledger_example/GUIDE.md)，wheel 使用者可直接開啟初始化後的 `ledger-run/ledger/GUIDE.md`。
 
 同樣的流程可使用 `harness2`，並用另一個目錄初始化範例。有多個候選時，先用 `status` 查看 ID，再將 `--candidate <id>` 傳給 `diff`、`evaluate` 或 `apply`。實驗資料保存在初始化目錄內的 `runs/`，包含 Trace、原生產物、快照和報告。
 
@@ -34,15 +36,19 @@ run=$(.venv/bin/agent-tune run --engine wikiskill --config "$config")
 
 ### 從 wheel 安裝
 
-維護者可在專案根目錄執行 `uv build --wheel`，從 `dist/` 取得 wheel。使用者收到檔案後可直接安裝。
+維護者可在專案根目錄執行 `uv build --wheel`，從 `dist/` 取得 wheel。使用者收到檔案後可直接安裝。安裝後從上方快速開始的 `engine=` 那一行接續執行。
 
 ```sh
 python3.12 -m venv .venv
-.venv/bin/python -m pip install ./agent_auto_tuning_sdk-0.1.0-py3-none-any.whl
+.venv/bin/python -m pip install ./agent_auto_tuning_sdk-0.1.1-py3-none-any.whl
 .venv/bin/agent-tune --help
 ```
 
 wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，使用 Git 執行 `agent-tune install-engine` 下載，或在 `init --engine-source` 指定已取得的 checkout。
+
+### 用自有任務試跑
+
+[輪詢範例](examples/polling/README.md) 展示自訂 Agent、editor、選擇器和獨立評分器。從原始碼執行時，在根目錄安裝 SDK，將範例指令中的 `polling/prepare.py` 改為 `examples/polling/prepare.py`，接入說明見[指南](agent_auto_tuning/ledger_example/GUIDE.md)。
 
 ### 程式碼結構
 

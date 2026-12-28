@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-auto-tuning-sdk"
-version = "0.1.0"
+version = "0.1.1"
 requires-python = ">=3.12"
 
 [project.scripts]
@@ -18,4 +18,4 @@ include = ["agent_auto_tuning*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-agent_auto_tuning = ["ledger_example/*.py", "ledger_example/*.json", "ledger_example/project/*.md", "ledger_example/project/harness/*.md"]
+agent_auto_tuning = ["ledger_example/*.md", "ledger_example/*.py", "ledger_example/*.json", "ledger_example/project/*.md", "ledger_example/project/harness/*.md"]

@@ -213,7 +213,18 @@ def _review(args):
     if args.action == "diff":
         print(candidate_diff(root, report, candidate), end="")
     elif args.action == "evaluate":
-        print(evaluate(root, report, candidate, args.repeats))
+        path = evaluate(root, report, candidate, args.repeats)
+        if args.summary:
+            result = load_json(path)
+            print(f"Candidate {candidate['id']} | evaluation {result['eval_id']}", file=sys.stderr)
+            for case in result["cases"]:
+                print(
+                    f"{case['task_id']} #{case['repeat']}: {case['comparison']} "
+                    f"({case['baseline']['status']} -> {case['candidate']['status']})",
+                    file=sys.stderr,
+                )
+            print(f"Paired: {result['paired_comparisons']}/{len(result['cases'])}", file=sys.stderr)
+        print(path)
     else:
         print(apply(root, report, candidate, args.target))
     return 0
@@ -225,7 +236,7 @@ def main(argv=None):
     install = sub.add_parser("install-engine", help="Download a pinned native engine")
     install.add_argument("engine", choices=ENGINES)
     install.add_argument("--directory", type=Path, required=True)
-    init = sub.add_parser("init", help="Copy a runnable local ledger example")
+    init = sub.add_parser("init", help="Copy a runnable example and ledger/GUIDE.md for custom Agents")
     init.add_argument("--directory", type=Path, required=True)
     init.add_argument("--engine-source", type=Path, required=True)
     init.add_argument("--editor-variant", choices=("candidate", "tie"), default="candidate")
@@ -247,6 +258,8 @@ def main(argv=None):
         command.add_argument("--candidate")
         if action == "evaluate":
             command.add_argument("--repeats", type=int, default=1)
+            command.add_argument("--summary", action="store_true",
+                                 help="Print per-task comparisons to stderr, keeping the report path on stdout")
         elif action == "apply":
             command.add_argument("--target", type=Path, required=True)
     args = parser.parse_args(argv)

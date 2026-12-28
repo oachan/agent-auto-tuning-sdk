@@ -78,6 +78,15 @@ class NativeWorkflowTest(unittest.TestCase):
                 self.assertIsNotNone(row[name]["behavior"])
         return result
 
+    def test_failed_selector_identifies_command_and_artifacts(self):
+        config = self.config("wikiskill", selection_command=[sys.executable, "-c", "raise SystemExit(9)"])
+        result = self.cli("run", "--engine", "wikiskill", "--config", config, succeeds=False)
+        status = json.loads(self.cli("status", "--run", result.stdout.strip()).stdout)
+        self.assertEqual(status["status"], "failed")
+        self.assertIn("selection_command", status["error"])
+        self.assertIn("scorer", status["error"])
+        self.assertIn("task and output only", result.stderr)
+
     def test_starter_runs_both_engines_with_builtin_evaluation(self):
         for engine, variable in ENGINE_ENV.items():
             with self.subTest(engine=engine):
@@ -94,7 +103,10 @@ class NativeWorkflowTest(unittest.TestCase):
                 status = json.loads(self.cli("status", "--run", root).stdout)
                 self.assertGreater(status["lesson_count"], 0)
                 self.assertFalse(status["evaluations"])
-                result = self.cli("evaluate", "--run", root, "--candidate", status["candidates"][-1])
+                self.assertTrue((directory / "ledger" / "GUIDE.md").is_file())
+                result = self.cli("evaluate", "--run", root, "--candidate", status["candidates"][-1], "--summary")
+                self.assertIn("ledger-holdout-1 #1: improved", result.stderr)
+                self.assertIn("Paired: 2/2", result.stderr)
                 evaluation = load_json(result.stdout.strip())
                 self.assertEqual(evaluation["evaluator"]["version"], "json-fields-v1")
                 self.assertEqual([case["comparison"] for case in evaluation["cases"]], ["improved", "unchanged"])
