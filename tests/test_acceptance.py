@@ -15,7 +15,7 @@ from agent_auto_tuning.review.acceptance import (
 from agent_auto_tuning.review.adoption import apply
 from agent_auto_tuning.review.artifacts import fingerprint
 from agent_auto_tuning.review.evaluation import evaluate
-from agent_auto_tuning.review.selection import select_candidate
+from agent_auto_tuning.review.selection import check_training, select_candidate
 from agent_auto_tuning.runtime.commands import load_json, write_json
 from agent_auto_tuning.runtime.limits import Limits
 
@@ -115,6 +115,32 @@ class AcceptanceTest(unittest.TestCase):
 
     def states(self, result):
         return {row["name"]: row["status"] for row in result["acceptance"]["checks"]}
+
+    def test_tuning_starts_only_after_a_confirmed_wrong_answer(self):
+        cases = {
+            "all passed": ("t1 t2", "all_passed", [], []),
+            "one wrong": ("t1", "failures_found", ["t2"], []),
+            "wrong and crashed": ("crash:t1", "failures_found", ["t2"], ["execution_error"]),
+            "crash is not a wrong answer": ("t1 crash:t2", "undetermined", [], ["execution_error"]),
+            "no verdict is not a wrong answer": ("t1 mute:t2", "undetermined", [], ["no success verdict"]),
+        }
+        for name, (original, status, failed, reasons) in cases.items():
+            with self.subTest(name):
+                root, report, _ = self.experiment([], original=original)
+                write_json(root / "tasks.json", {"train": [
+                    {"id": task, "instruction": "Answer."} for task in ("t1", "t2")]})
+                check = check_training(root, report, "SKILL.md", Limits(report["settings"], root))
+                self.assertEqual((check["status"], check["failed_tasks"]), (status, failed))
+                self.assertEqual([row["reason"] for row in check["unresolved"]], reasons)
+                self.assertEqual((check["tasks"], check["runs"]), (2, 2))
+
+    def test_a_broken_scorer_is_not_a_task_failure(self):
+        root, report, _ = self.experiment([], original="t1")
+        write_json(root / "tasks.json", {"train": [{"id": "t2", "instruction": "Answer."}]})
+        report["settings"]["evaluation_command"] = [sys.executable, "-c", "raise SystemExit(1)"]
+        check = check_training(root, report, "SKILL.md", Limits(report["settings"], root))
+        self.assertEqual((check["status"], check["failed_tasks"]), ("undetermined", []))
+        self.assertEqual(check["unresolved"][0]["reason"], "evaluation_error")
 
     def test_validation_freezes_the_best_candidate_and_tests_identical_ones_once(self):
         root, report, _ = self.experiment(["v1", "h1", "v1 v2", "v1", "v2 v1", "v1 v2 v3 bad:v3"])

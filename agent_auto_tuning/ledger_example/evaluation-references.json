@@ -1,4 +1,6 @@
 {
+  "ledger-train-1": {"total": 106, "currency": "TWD"},
+  "ledger-train-2": {"total": 31, "currency": "TWD"},
   "ledger-validation-1": {"total": 47, "currency": "TWD"},
   "ledger-holdout-1": {"total": 64, "currency": "TWD"},
   "ledger-holdout-2": {"total": 16, "currency": "TWD"}

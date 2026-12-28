@@ -304,6 +304,59 @@ class NativeWorkflowTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate step IDs"):
             load_history(history, tasks)
 
+    def test_start_check_stops_before_the_engine_unless_the_original_fails(self):
+        for engine in ENGINE_ENV:
+            with self.subTest(engine):
+                self.config(engine)  # Skip early when the pinned engine is not available.
+                project = self.root / f"solved-{engine}"
+                shutil.copytree(EXAMPLE / "project", project)
+                for name in ("SKILL.md", "harness/systemprompt.md"):
+                    (project / name).write_text("Include all signed amounts, including negative amounts.\n")
+                editor = [sys.executable, "-c", "raise SystemExit('the editor must not run')"]
+                config = self.config(engine, "solved", project=str(project), editor_command=editor, **GATED)
+                root, report = self.run_engine(engine, config)
+                self.assertEqual(report["status"], "stopped")
+                self.assertEqual(report["start_check"]["status"], "all_passed")
+                self.assertFalse(list((root / "native").glob("*")))
+                self.assertFalse(list(root.glob("**/holdout-usage.jsonl")))
+                status = json.loads(self.cli("status", "--run", root).stdout)
+                self.assertEqual(status["start_check"]["runs"], 2)
+                for action in (["diff"], ["evaluate"], ["apply", "--target", self.root]):
+                    blocked = self.cli(*action, "--run", root, succeeds=False)
+                    self.assertIn("tuning did not start", blocked.stderr)
+
+                # Without registered rules the engine still starts, as in earlier versions.
+                old = self.config(engine, "old", project=str(project), editor_command=editor)
+                result = self.cli("run", "--engine", engine, "--config", old, succeeds=False)
+                report = load_json(Path(result.stdout.splitlines()[-1]) / "report.json")
+                self.assertNotIn("start_check", report)
+
+                broken = self.config(engine, "broken", evaluation_command=[sys.executable, "-c", "raise SystemExit(1)"],
+                                     editor_command=editor, **GATED)
+                result = self.cli("run", "--engine", engine, "--config", broken, succeeds=False)
+                report = load_json(Path(result.stdout.splitlines()[-1]) / "report.json")
+                self.assertEqual((report["status"], report["start_check"]["status"]), ("incomplete", "undetermined"))
+                self.assertIn("evaluation_error", result.stderr)
+
+    def test_start_check_scores_never_reach_the_engine_or_editor(self):
+        marker = "private-training-feedback"
+        scorer = self.root / "scorer.py"
+        scorer.write_text(
+            "import subprocess, sys, json\n"
+            f"out = subprocess.run([sys.executable, {str(EXAMPLE / 'command.py')!r}, 'score'],"
+            " stdin=sys.stdin, text=True, capture_output=True, check=True).stdout\n"
+            f"print(json.dumps({{**json.loads(out), 'feedback': {marker!r}}}))\n"
+        )
+        for engine in ENGINE_ENV:
+            with self.subTest(engine):
+                config = self.config(engine, evaluation_command=[sys.executable, str(scorer)], **GATED)
+                root, report = self.run_engine(engine, config)
+                self.assertEqual(report["start_check"]["status"], "failures_found")
+                self.assertIn(marker, (root / "start-check/report.json").read_text())
+                for path in (root / "native").rglob("*"):
+                    if path.is_file():
+                        self.assertNotIn(marker.encode(), path.read_bytes(), path)
+
     def test_harness2_with_a_manual_rule_and_failing_holdout(self):
         self.config("harness2")  # Skip early when the pinned engine is not available.
         manual = self.root / "manual"

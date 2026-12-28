@@ -21,14 +21,20 @@ def validate_acceptance(settings, base):
     if "acceptance" not in settings:
         return
     rules = settings["acceptance"]
-    if not isinstance(rules, dict) or set(rules) - {"validation", "holdout", "must_not_worsen"}:
-        raise ValueError("acceptance accepts validation, holdout and must_not_worsen")
+    if not isinstance(rules, dict) or set(rules) - {"training", "validation", "holdout", "must_not_worsen"}:
+        raise ValueError("acceptance accepts training, validation, holdout and must_not_worsen")
     if settings.get("budget") is None:
         raise ValueError("acceptance needs a budget, because unknown spending cannot be accepted")
     validation, holdout = rules.setdefault("validation", {}), rules.get("holdout")
     for name, values, keys in (("validation", validation, VALIDATION_KEYS), ("holdout", holdout, HOLDOUT_KEYS)):
         if not isinstance(values, dict) or set(values) - keys:
             raise ValueError(f"acceptance.{name} accepts: {', '.join(sorted(keys))}")
+    training = rules.setdefault("training", {})
+    if not isinstance(training, dict) or set(training) - {"repeats"}:
+        raise ValueError("acceptance.training accepts: repeats")
+    training.setdefault("repeats", 1)
+    if type(training["repeats"]) is not int or training["repeats"] < 1:
+        raise ValueError("acceptance.training.repeats must be a positive integer")
     # Beating the original by one task is the least that counts as an improvement.
     validation.setdefault("min_additional_correct", 1)
     validation.setdefault("repeats", 1)

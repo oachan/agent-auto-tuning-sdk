@@ -46,9 +46,9 @@ print(json.dumps(result))
 
 ## 4. 評分、判讀與採用
 
-selection_command 收到 task 及字串 output。evaluation_command 另收到 reference 和 execution，內含 run_id、harness_sha256、trace_jsonl。評分器可用 json.loads 解析 output，回傳例如 {"score":1,"success":true}。自訂評估時同步設定 evaluation_version。內建評分器則讀取以 holdout ID 為鍵的預期欄位物件，逐欄比對 JSON。
+selection_command 收到 task 及字串 output。evaluation_command 另收到 reference 和 execution，內含 run_id、harness_sha256、trace_jsonl。評分器可用 json.loads 解析 output，回傳例如 {"score":1,"success":true}。自訂評估時同步設定 evaluation_version。內建評分器則讀取以任務 ID 為鍵的預期欄位物件，逐欄比對 JSON。登記採用門檻時，train、validation 與 holdout 都要有答案，否則只需要 holdout。
 
-執行 check 確認設定與引擎版本，再 run。用 status 查看候選 ID，登記採用門檻後，run 會用 validation 選出一個候選，diff、evaluate 與 apply 預設使用它。
+執行 check 確認設定與引擎版本，再 run。用 status 查看候選 ID。登記採用門檻後，run 會先檢查原版在 train 是否有答錯，全部答對就以 stopped 結束。之後用 validation 選出一個候選，diff、evaluate 與 apply 預設使用它。
 
 ```sh
 # 在初始化目錄執行，使用 Python 3.12 虛擬環境

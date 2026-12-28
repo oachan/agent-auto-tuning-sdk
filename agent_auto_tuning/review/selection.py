@@ -1,4 +1,4 @@
-"""Freeze at most one candidate, using validation tasks that the editor never scored."""
+"""Decide whether tuning starts, then freeze at most one candidate. Scores never reach the engine or editor."""
 
 import json
 from datetime import UTC, datetime
@@ -8,6 +8,36 @@ from ..runtime.scope import check_directory
 from .acceptance import FAILED, PASSED, UNDETERMINED, compare
 from .artifacts import choose_candidate, fingerprint, native_artifacts
 from .evaluation import initial_source, scored_case
+
+
+def check_training(root, report, target, limits):
+    """Run the original on every training task. Tuning needs at least one confirmed wrong answer."""
+    repeats = report["settings"]["acceptance"]["training"]["repeats"]
+    tasks = load_json(root / "tasks.json")["train"]
+    reference_file = root / "evaluation-references.json"
+    references = load_json(reference_file) if reference_file.is_file() else {}
+    folder = root / "start-check"
+    folder.mkdir()
+    cases = []
+    for repeat, task in ((repeat, task) for repeat in range(1, repeats + 1) for task in tasks):
+        result = scored_case(
+            root, report, initial_source(root, report, target), target, task,
+            folder / str(repeat) / task["id"], references, limits,
+        )
+        cases.append({"task_id": task["id"], "repeat": repeat, "original": result})
+    # Agent and scorer errors are not wrong answers, so they are reported on their own.
+    failed = sorted({case["task_id"] for case in cases if case["original"]["success"] is False})
+    unresolved = [
+        {"task_id": case["task_id"], "repeat": case["repeat"],
+         "reason": "no success verdict" if case["original"]["status"] == "scored" else case["original"]["status"]}
+        for case in cases if type(case["original"]["success"]) is not bool
+    ]
+    status = "failures_found" if failed else UNDETERMINED if unresolved else "all_passed"
+    write_json(folder / "report.json", {"status": status, "cases": cases})
+    return {"status": status, "tasks": len(tasks), "repeats": repeats, "runs": len(cases),
+            "runs_with_cost": sum(case["original"]["agent_cost_usd"] is not None for case in cases),
+            "failed_tasks": failed,
+            "unresolved": unresolved, "report": "start-check/report.json"}
 
 
 def select_candidate(root, report, limits):

@@ -11,12 +11,13 @@ import uuid
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from .cases import add_case, load_cases, review_case, summarize
 from .engines.install import ENGINES, install_engine, verify_checkout
 from .review.acceptance import validate_acceptance, validate_acceptance_tasks
 from .review.adoption import apply
 from .review.artifacts import assemble_candidates, candidate_diff, choose_candidate, fingerprint, native_artifacts
 from .review.evaluation import evaluate, validate_references
-from .review.selection import acceptance_reports, select_candidate
+from .review.selection import acceptance_reports, check_training, select_candidate
 from .runtime.commands import load_json, sha256, write_json
 from .runtime.history import draft_lessons, load_history
 from .runtime.limits import BudgetExceeded, Limits, limit_warnings, validate_limits
@@ -128,6 +129,7 @@ def prepare_experiment(config, engine):
     if adapter:
         validate_acceptance_tasks(settings, tasks)
         if settings.get("acceptance") and not settings.get("evaluation_command"):
+            validate_references(tasks["train"], references or {}, "training")
             validate_references(tasks["validation"], references or {}, "validation")
             validate_references(tasks["holdout"], references or {})
         entry = project / ("harness/systemprompt.md" if engine == "harness2" else "SKILL.md")
@@ -139,8 +141,16 @@ def prepare_experiment(config, engine):
 def _warnings(settings):
     warnings = limit_warnings(settings)
     if "acceptance" not in settings and not settings.get("history_only"):
-        warnings.append("no acceptance rules are registered, so no candidate from this run can be applied")
+        warnings.append("no acceptance rules are registered, so no candidate from this run can be applied "
+                        "and tuning starts even if the original already passes")
     return warnings
+
+
+def _start_message(check):
+    if check["status"] == "all_passed":
+        return "Start check: the original passed every training task, so tuning did not start"
+    reasons = ", ".join(f"{row['task_id']} ({row['reason']})" for row in check["unresolved"])
+    return f"Start check: no confirmed wrong answer, and these training tasks have no verdict: {reasons}"
 
 
 def _snapshot_manual_rule(root, report, initial, target):
@@ -194,10 +204,18 @@ def run_experiment(config, engine):
         report["reference_snapshot_sha256"] = sha256(root / "evaluation-references.json")
 
     rules = settings.get("acceptance") if adapter else None
+    target = "harness" if engine == "harness2" else "SKILL.md"
     try:
         if rules and "manual_rule" in rules["holdout"]:
-            _snapshot_manual_rule(root, report, initial, "harness" if engine == "harness2" else "SKILL.md")
-        if adapter is None:
+            _snapshot_manual_rule(root, report, initial, target)
+        if rules:
+            report["start_check"] = check_training(root, report, target, limits)
+        if rules and report["start_check"]["status"] != "failures_found":
+            passed = report["start_check"]["status"] == "all_passed"
+            report["status"] = "stopped" if passed else "incomplete"
+            if not passed:
+                report["error"] = _start_message(report["start_check"])
+        elif adapter is None:
             report["status"] = draft_lessons(native, settings, history, initial, limits)
             report["effectiveness"] = "unverified"
         else:
@@ -234,7 +252,7 @@ def _review(args):
             "status": report["status"], "error": report.get("error"),
             "spending": report.get("spending"), "rejected_candidates": report.get("rejected_candidates", {}),
             "candidates": [item["id"] for item in candidates], "lesson_count": len(lessons),
-            "selection": report.get("selection"),
+            "start_check": report.get("start_check"), "selection": report.get("selection"),
             "acceptance": [
                 {"evaluation_id": item["eval_id"], "status": item["acceptance"]["status"]}
                 for item in acceptance_reports(root)
@@ -261,6 +279,9 @@ def _review(args):
     initial = root / report["initial_project"]
     if workspace_manifest(initial) != report["initial_manifest"]:
         raise ValueError("Initial project snapshot changed since the experiment")
+    check = report.get("start_check")
+    if check and check["status"] != "failures_found":
+        raise ValueError(_start_message(check))
     # Validation already chose one, so it is the default for every review command.
     selected = args.candidate or (report.get("selection") or {}).get("candidate_id")
     candidate = choose_candidate(root, report, selected, viewing=args.action == "diff")
@@ -298,6 +319,24 @@ def _review(args):
     return 0
 
 
+def _case(args):
+    if args.case_action == "add":
+        folder, unknown = add_case(args.store, args.draft)
+        if unknown:
+            print(f"Recorded as unknown: {', '.join(unknown)}", file=sys.stderr)
+        print(folder)
+    elif args.case_action == "review":
+        print(review_case(args.store, args.case_id, decision=args.decision, reviewer=args.reviewer,
+                          redacted=args.redacted))
+    else:
+        cases = load_cases(args.store.resolve(strict=True))
+        fields = ("id", "task_type", "sampling", "verdict", "review", "unknown", "blockers")
+        print(json.dumps({"task_types": summarize(cases),
+                          "cases": [{field: item[field] for field in fields} for item in cases]},
+                         ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="agent-tune", description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -330,8 +369,22 @@ def main(argv=None):
                                  help="Print per-task comparisons to stderr, keeping the report path on stdout")
         elif action == "apply":
             command.add_argument("--target", type=Path, required=True)
+    case = sub.add_parser("case", help="Record and review real Agent runs").add_subparsers(
+        dest="case_action", required=True)
+    for action in ("add", "list", "review"):
+        command = case.add_parser(action)
+        command.add_argument("--store", type=Path, required=True)
+        if action == "add":
+            command.add_argument("draft", type=Path)
+        elif action == "review":
+            command.add_argument("case_id")
+            command.add_argument("--decision", choices=("confirmed", "rejected"), required=True)
+            command.add_argument("--reviewer", required=True)
+            command.add_argument("--redacted", action="store_true", help="Sensitive content has been removed")
     args = parser.parse_args(argv)
     try:
+        if args.action == "case":
+            return _case(args)
         if args.action == "install-engine":
             print(install_engine(args.engine, args.directory))
             return 0
@@ -353,12 +406,14 @@ def main(argv=None):
     print(root)
     if report.get("error"):
         print(report["error"], file=sys.stderr)
+    if report["status"] == "stopped":
+        print(_start_message(report["start_check"]), file=sys.stderr)
     selection = report.get("selection")
     if selection:
         print(f"Validation: {selection['candidate_id']} is frozen for acceptance" if selection["candidate_id"] else
               f"Validation: {selection['status']}, no candidate beat the original. The original stays",
               file=sys.stderr)
-    return int(report["status"] not in ("complete", "draft") or not report["source_preserved"])
+    return int(report["status"] not in ("complete", "draft", "stopped") or not report["source_preserved"])
 
 
 if __name__ == "__main__":
