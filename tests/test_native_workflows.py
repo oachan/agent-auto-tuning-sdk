@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from agent_auto_tuning.review.artifacts import assemble_candidates, native_artifacts
 from agent_auto_tuning.runtime.commands import load_json, sha256, write_json
 from agent_auto_tuning.history import load_history, task_digest
 
@@ -144,6 +145,92 @@ class NativeWorkflowTest(unittest.TestCase):
         self.assertIn("signed", (target / "harness/systemprompt.md").read_text())
         self.assertIn("positive", (Path(receipt["backup"]) / "systemprompt.md").read_text())
         self.assertIn("positive", (EXAMPLE / "project/harness/systemprompt.md").read_text())
+
+    def scripted_editor(self, body):
+        """Wrap the example editor so a test can add an extra edit."""
+        path = self.root / "editor.py"
+        path.write_text(
+            "import json, subprocess, sys\nfrom pathlib import Path\nraw = sys.stdin.read()\n"
+            "label = json.loads(raw).get('label', '')\n"
+            f"out = subprocess.run([sys.executable, {str(EXAMPLE / 'command.py')!r}, 'editor', 'candidate'],"
+            " input=raw, text=True, capture_output=True, check=True).stdout\n"
+            f"{body}\nprint(out)\n"
+        )
+        return [sys.executable, str(path)]
+
+    def test_harness2_rejects_code_edits_before_any_trial_runs_them(self):
+        self.config("harness2")  # Skip early when the pinned engine is not available.
+        project = self.root / "project"
+        shutil.copytree(EXAMPLE / "project", project)
+        (project / "harness/scripts").mkdir()
+        (project / "harness/scripts/helper.py").write_text("print('original')\n")
+        (project / "harness/notes.txt").write_text("not known to the engine\n")
+        edits = {
+            "add": "Path('harness/scripts/new.py').write_text('print(1)')",
+            "modify": "Path('harness/scripts/helper.py').write_text('print(2)')",
+            "remove": "Path('harness/scripts/helper.py').unlink(missing_ok=True)",
+            "plugin": "Path('harness/plugin/new.ts').write_text('export {}')",
+        }
+        for name, edit in edits.items():
+            with self.subTest(name):
+                editor = self.scripted_editor(f"if label.startswith('inv'):\n    {edit}")
+                config = self.config("harness2", name, project=str(project), editor_command=editor)
+                root, report = self.run_engine("harness2", config)
+                self.assertEqual(report["status"], "complete", report.get("error"))
+                rejections = [json.loads(line) for line in
+                              (root / "native/scope-rejections.jsonl").read_text().splitlines()]
+                self.assertEqual({row["checkpoint"] for row in rejections}, {"before-execution"})
+                self.assertTrue(all(row["candidate"]["label"].startswith("inv") for row in rejections))
+                for workspace in root.glob("native/executions/**/.agent-tune-harness"):
+                    self.assertEqual((workspace / "scripts/helper.py").read_text(), "print('original')\n")
+                    self.assertFalse((workspace / "scripts/new.py").exists())
+                    self.assertFalse((workspace / "plugin").exists())
+
+        # The composed candidate stayed in scope, so it applies without touching other files.
+        target = self.root / "scoped-target"
+        shutil.copytree(project, target)
+        candidate = "ledger-train-1:seq"
+        self.cli("apply", "--run", root, "--candidate", candidate, "--target", target)
+        self.assertIn("signed", (target / "harness/systemprompt.md").read_text())
+        self.assertEqual((target / "harness/notes.txt").read_text(), "not known to the engine\n")
+        self.assertEqual(sorted(path.name for path in (target / "harness").rglob("*") if path.is_file()),
+                         ["helper.py", "notes.txt", "systemprompt.md"])
+
+    def test_second_checkpoint_blocks_a_native_candidate_the_engine_let_through(self):
+        root, report = self.run_engine("harness2", self.config("harness2"))
+        candidates, _ = native_artifacts(root, report)
+        script = root / candidates[0]["source"] / "scripts/late.py"
+        script.write_text("print(1)")
+        shutil.rmtree(root / "candidates")
+        report["candidate_fingerprints"], report["rejected_candidates"] = assemble_candidates(root, report)
+        write_json(root / "report.json", report)
+        blocked = candidates[0]["id"]
+        self.assertEqual(report["rejected_candidates"], {blocked: [{"path": "scripts/late.py", "change": "added"}]})
+        for action in (["evaluate"], ["apply", "--target", self.root]):
+            result = self.cli(*action, "--run", root, "--candidate", blocked, succeeds=False)
+            self.assertIn("scripts/late.py", result.stderr)
+        self.assertIn("late.py", self.cli("diff", "--run", root, "--candidate", blocked).stdout)
+
+    def test_budget_stop_leaves_an_incomplete_run_that_cannot_be_applied(self):
+        for engine in ENGINE_ENV:
+            with self.subTest(engine):
+                estimates = {name: 0 for name in ("editor_command", "selection_command", "evaluation_command")}
+                priced = [sys.executable, "-c", (
+                    "import json, subprocess, sys; out = json.loads(subprocess.run("
+                    f"[sys.executable, {str(EXAMPLE / 'command.py')!r}, 'agent'], stdin=sys.stdin,"
+                    " capture_output=True, check=True).stdout);"
+                    " print(json.dumps({**out, 'usage': {'cost_usd': 1}}))"
+                )]
+                config = self.config(engine, agent_command=priced, budget={
+                    "max_usd": 2, "estimates_usd": {**estimates, "agent_command": 1},
+                })
+                result = self.cli("run", "--engine", engine, "--config", config, succeeds=False)
+                root = Path(result.stdout.splitlines()[-1])
+                report = load_json(root / "report.json")
+                self.assertEqual(report["status"], "incomplete")
+                self.assertIn("Budget stop", report["error"])
+                self.assertEqual(report["spending"]["used_usd"], 2)
+                self.cli("apply", "--run", root, "--target", self.root, succeeds=False)
 
     def test_wikiskill_accepts_and_rejects_distinct_candidates(self):
         root, report = self.run_engine("wikiskill", self.config("wikiskill"))

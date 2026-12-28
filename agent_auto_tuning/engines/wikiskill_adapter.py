@@ -8,7 +8,7 @@ from ..runtime.commands import harness_evidence, invoke, load_json, read_text, r
 from ..runtime.history import materialize_history
 
 
-def run(root, settings, tasks, project):
+def run(root, settings, tasks, project, limits):
     options = settings.get("engine_options", {})
     history_path = root.parent / "history.json"
     history = load_json(history_path) if history_path.is_file() else {}
@@ -48,7 +48,8 @@ def run(root, settings, tasks, project):
                 materialize_history(historical, sha256(target), folder / "agent")
                 if historical else invoke(
                     settings["agent_command"], {**request["task"], "harness_file": target.name},
-                    workspace, folder / "agent", timeout=settings["timeout"],
+                    workspace, folder / "agent", name="agent_command", limits=limits,
+                    timeout=settings["timeout"],
                 )
             )
             execution["load"] = harness_evidence(execution, expected)
@@ -61,7 +62,8 @@ def run(root, settings, tasks, project):
                 score = response(invoke(
                     settings["selection_command"],
                     {"task": request["task"], "output": read_text(execution["stdout"])},
-                    workspace, folder / "scorer", timeout=settings["timeout"],
+                    workspace, folder / "scorer", name="selection_command", limits=limits,
+                    timeout=settings["timeout"],
                 ))
                 product.record(
                     native, request_id, output=execution["stdout"], trace=execution["trace"],
@@ -85,7 +87,8 @@ def run(root, settings, tasks, project):
                 row["trace_text"] = read_text(native / row["trace"]["file"])
         result = response(invoke(
             settings["editor_command"], {"role": phase, "context": context},
-            workspace, folder / "editor", timeout=settings["timeout"],
+            workspace, folder / "editor", name="editor_command", limits=limits,
+            timeout=settings["timeout"],
         ))
         if phase == "maintainer":
             target = folder / "patterns.json"

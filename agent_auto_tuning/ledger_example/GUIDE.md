@@ -28,7 +28,9 @@ result = run_agent(task["instruction"], task.get("input"), raw.decode("utf-8"))
 print(json.dumps(result))
 ```
 
-每次執行只記一筆 harness_loaded。後續事件以 JSONL 追加、共用 run_id、各自使用唯一 step_id。載入固定的專案檔會讓候選無法生效。完整可跑實例在同目錄 command.py。
+每次執行只記一筆 harness_loaded。後續事件以 JSONL 追加、共用 run_id、各自使用唯一 step_id。載入固定的專案檔會讓候選無法生效。載入 `harness/` 內的其他檔案時，另記 `{"event": "harness_file_loaded", "path": "skills/<name>/SKILL.md", "sha256": ...}`，path 相對於 harness 目錄。評估報告的 `load_coverage` 會列出候選修改過、卻沒有載入證據的檔案。完整可跑實例在同目錄 command.py。
+
+命令只收到基本環境變數。需要 API 金鑰等變數時，把名稱列入設定檔的 `env`。使用付費模型前，先設定 `budget` 與 `readable_paths`，並在 stdout JSON 回報 `usage.cost_usd`。欄位說明見 SDK 的 README。
 
 ## 3. 讓 editor 產生候選
 

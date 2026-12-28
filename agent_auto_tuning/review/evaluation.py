@@ -6,17 +6,13 @@ import shutil
 import uuid
 from collections import Counter
 
-from ..runtime.commands import harness_evidence, invoke, load_json, read_text, response, sha256, write_json
+from ..runtime.commands import (
+    harness_evidence, invoke, load_json, loaded_files, read_text, reported_cost, response, sha256, write_json,
+)
 from ..runtime.history import task_digest
-
-
-def _cost(path):
-    try:
-        usage = load_json(path).get("usage", {})
-        value = usage.get("cost_usd")
-    except (AttributeError, OSError, ValueError):
-        return None
-    return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
+from ..runtime.limits import BudgetExceeded, Limits
+from ..runtime.scope import changes
+from ..runtime.workspace import workspace_manifest
 
 
 def _prepare(root, report, candidate, name, workspace):
@@ -79,20 +75,22 @@ def validate_references(tasks, references):
         raise ValueError("Expected JSON fields are required for holdout tasks: " + ", ".join(missing))
 
 
-def _scored_case(root, report, candidate, name, task, folder, references):
+def _scored_case(root, report, candidate, name, task, folder, references, limits, changed):
     settings = report["settings"]
     workspace = folder / "workspace"
     harness = _prepare(root, report, candidate, name, workspace)
     expected = harness.read_bytes()
     run = invoke(
         settings["agent_command"], {**task, "harness_file": harness.relative_to(workspace).as_posix()},
-        workspace, folder / "agent", timeout=settings["timeout"],
+        workspace, folder / "agent", name="agent_command", limits=limits, timeout=settings["timeout"],
     )
     version = harness_evidence(run, expected)
     value = {
-        "run": run, "load": version, "agent_cost_usd": _cost(run["stdout"]),
+        "run": run, "load": version, "agent_cost_usd": reported_cost(run["stdout"]),
         "evaluation": None, "score": None, "success": None,
     }
+    if name == "candidate" and candidate["target"] == "harness":
+        value["loaded_files"] = loaded_files(run, harness.parent, changed)
     if run["status"] != "succeeded":
         return {**value, "status": "execution_error"}
     if version["status"] != "confirmed":
@@ -113,7 +111,8 @@ def _scored_case(root, report, candidate, name, task, folder, references):
                         "trace_jsonl": trace_jsonl,
                     },
                 },
-                scorer_workspace, folder / "scorer", timeout=settings["timeout"],
+                scorer_workspace, folder / "scorer", name="evaluation_command", limits=limits,
+                timeout=settings["timeout"],
             )
             value["evaluation"] = scoring
             verdict = response(scoring)
@@ -147,9 +146,9 @@ def _rollup(cases):
         "cases": len(cases),
         "scored_cases": len(scores),
         "mean_score": sum(scores) / len(scores) if scores else None,
-        "agent_seconds_per_case": sum(case["run"]["seconds"] for case in cases) / len(cases),
+        "agent_seconds_per_case": sum(case["run"]["seconds"] for case in cases) / len(cases) if cases else None,
         "reported_cost_cases": len(costs),
-        "agent_usd_per_case": sum(costs) / len(costs) if len(costs) == len(cases) else None,
+        "agent_usd_per_case": sum(costs) / len(costs) if costs and len(costs) == len(cases) else None,
     }
 
 
@@ -157,13 +156,37 @@ def _optimization_cost(root, report):
     native = root / report["native"]
     executions = [run for path in native.rglob("execution.json")
                   if (run := load_json(path)).get("origin") != "historical"]
-    costs = [_cost(run["stdout"]) for run in executions]
+    costs = [reported_cost(run["stdout"]) for run in executions]
     observed = [cost for cost in costs if cost is not None]
     return {
         "command_calls": len(executions), "command_seconds": sum(run["seconds"] for run in executions),
         "reported_cost_calls": len(observed),
         "total_usd": sum(observed) if costs and len(costs) == len(observed) else None,
     }
+
+
+def _changed_files(root, report, candidate):
+    """List the files a candidate adds or modifies. A removed file leaves nothing to load."""
+    if candidate["target"] != "harness":
+        return []
+    before, after = (
+        workspace_manifest(path) for path in (root / report["initial_project"] / "harness", root / candidate["source"])
+    )
+    return [row["path"] for row in changes(before, after)
+            if row["change"] != "removed" and "sha256" in after[row["path"]]]
+
+
+def _load_coverage(cases, changed):
+    """A changed file counts as used once a run loads it and no run reports different content."""
+    files = {}
+    for path in changed:
+        states = [case["candidate"].get("loaded_files", {}).get(path, "unconfirmed") for case in cases]
+        files[path] = {
+            "status": "mismatch" if "mismatch" in states else "confirmed" if "confirmed" in states else "unconfirmed",
+            "confirmed_runs": states.count("confirmed"), "runs": len(states),
+        }
+    unconfirmed = [path for path, row in files.items() if row["status"] != "confirmed"]
+    return {"changed_files": files, "status": "unconfirmed" if unconfirmed else "confirmed", "unconfirmed": unconfirmed}
 
 
 def evaluate(root, report, candidate, repeats=1):
@@ -188,29 +211,37 @@ def evaluate(root, report, candidate, repeats=1):
     folder = root / "evaluations" / uuid.uuid4().hex
     folder.mkdir(parents=True)
     cases = []
-    for repeat in range(1, repeats + 1):
-        for task in tasks:
-            entry = {"task_id": task["id"], "repeat": repeat}
+    limits = Limits(report["settings"], root)
+    changed = _changed_files(root, report, candidate)
+    stop_reason = None
+    for repeat, task in ((repeat, task) for repeat in range(1, repeats + 1) for task in tasks):
+        entry = {"task_id": task["id"], "repeat": repeat}
+        try:
             for name in ("baseline", "candidate"):
                 entry[name] = _scored_case(
                     root, report, candidate, name, task, folder / str(repeat) / task["id"] / name,
-                    references,
+                    references, limits, changed,
                 )
-            before, after = (entry[name]["score"] for name in ("baseline", "candidate"))
-            delta = None if before is None or after is None else after - before
-            if delta is not None and direction == "minimize":
-                delta = -delta
-            entry["improvement"] = delta
-            entry["comparison"] = "unresolved" if delta is None else (
-                "improved" if delta > 0 else "regressed" if delta < 0 else "unchanged"
-            )
-            cases.append(entry)
+        except BudgetExceeded as exc:
+            stop_reason = str(exc)
+            break
+        before, after = (entry[name]["score"] for name in ("baseline", "candidate"))
+        delta = None if before is None or after is None else after - before
+        if delta is not None and direction == "minimize":
+            delta = -delta
+        entry["improvement"] = delta
+        entry["comparison"] = "unresolved" if delta is None else (
+            "improved" if delta > 0 else "regressed" if delta < 0 else "unchanged"
+        )
+        cases.append(entry)
 
     paired = [case["improvement"] for case in cases if case["improvement"] is not None]
     result = {
         "schema": "agent-tune.evaluation.v1", "run_id": report["run_id"],
         "candidate_id": candidate["id"], "eval_id": folder.name, "repeats": repeats,
-        "direction": direction, "cases": cases,
+        "status": "incomplete" if stop_reason else "complete", "stop_reason": stop_reason,
+        "planned_cases": repeats * len(tasks), "direction": direction, "cases": cases,
+        "load_coverage": _load_coverage(cases, changed), "budget": limits.summary(),
         "benchmark_revision": task_digest(tasks),
         "private_reference_revision": sha256(reference_file) if reference_file.is_file() else None,
         "evaluator": {

@@ -13,10 +13,11 @@ from pathlib import Path
 
 from .engines.install import ENGINES, install_engine, verify_checkout
 from .review.adoption import apply
-from .review.artifacts import candidate_diff, choose_candidate, fingerprint, native_artifacts
+from .review.artifacts import assemble_candidates, candidate_diff, choose_candidate, native_artifacts
 from .review.evaluation import evaluate, validate_references
 from .runtime.commands import load_json, sha256, write_json
 from .runtime.history import draft_lessons, load_history
+from .runtime.limits import BudgetExceeded, Limits, limit_warnings, validate_limits
 from .runtime.workspace import workspace_manifest
 from .setup import init_example
 
@@ -93,6 +94,7 @@ def load_settings(config, engine):
         raise ValueError("timeout must be a positive integer")
     if not isinstance(settings.get("engine_options", {}), dict):
         raise ValueError("engine_options must be an object")
+    validate_limits(settings, config.parent)
     return settings
 
 
@@ -130,6 +132,8 @@ def run_experiment(config, engine):
     settings, tasks, history, adapter, revision, references = prepare_experiment(config, engine)
     project = Path(settings["project"])
     output = Path(settings["output_dir"])
+    for warning in limit_warnings(settings):
+        print(f"Warning: {warning}", file=sys.stderr)
     before = workspace_manifest(project)
     root = output / uuid.uuid4().hex
     root.mkdir(parents=True)
@@ -139,6 +143,7 @@ def run_experiment(config, engine):
         raise ValueError("Project changed during snapshot")
     native = root / "native"
     native.mkdir()
+    limits = Limits(settings, root)
     report = {
         "run_id": root.name, "engine": engine, "engine_revision": revision,
         "settings": settings, "task_order": {split: [row["id"] for row in tasks[split]] for split in SPLITS},
@@ -158,21 +163,25 @@ def run_experiment(config, engine):
 
     try:
         if adapter is None:
-            report["status"] = draft_lessons(native, settings, history, initial)
+            report["status"] = draft_lessons(native, settings, history, initial, limits)
             report["effectiveness"] = "unverified"
         else:
             with (native / "controller.log").open("w", encoding="utf-8") as log, redirect_stdout(log):
                 report["status"] = adapter.run(
-                    native, settings, {split: tasks[split] for split in ("train", "validation")}, initial,
+                    native, settings, {split: tasks[split] for split in ("train", "validation")}, initial, limits,
                 )
             if report["status"] == "complete":
-                candidates, _ = native_artifacts(root, report)
-                report["candidate_fingerprints"] = {
-                    row["id"]: fingerprint(root / row["source"]) for row in candidates
-                }
+                report["candidate_fingerprints"], report["rejected_candidates"] = assemble_candidates(root, report)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         report["status"] = "failed"
         report["error"] = str(exc)
+    except BudgetExceeded:
+        pass
+    if limits.stopped:
+        # Native engines may absorb the stop as failed trials, so the budget decides the status.
+        report["status"] = "incomplete"
+        report["error"] = limits.stopped
+    report["spending"] = limits.summary()
     report["source_preserved"] = workspace_manifest(project) == before
     write_json(root / "report.json", report)
     return root, report
@@ -186,6 +195,7 @@ def _review(args):
         print(json.dumps({
             "run_id": report["run_id"], "engine": report["engine"],
             "status": report["status"], "error": report.get("error"),
+            "spending": report.get("spending"), "rejected_candidates": report.get("rejected_candidates", {}),
             "candidates": [item["id"] for item in candidates], "lesson_count": len(lessons),
             "evaluations": sorted(str(path) for path in (root / "evaluations").glob("*/report.json")),
         }, ensure_ascii=False, indent=2))
@@ -209,13 +219,15 @@ def _review(args):
     initial = root / report["initial_project"]
     if workspace_manifest(initial) != report["initial_manifest"]:
         raise ValueError("Initial project snapshot changed since the experiment")
-    candidate = choose_candidate(root, report, args.candidate)
+    candidate = choose_candidate(root, report, args.candidate, viewing=args.action == "diff")
     if args.action == "diff":
         print(candidate_diff(root, report, candidate), end="")
     elif args.action == "evaluate":
         path = evaluate(root, report, candidate, args.repeats)
+        result = load_json(path)
+        if result["stop_reason"]:
+            print(result["stop_reason"], file=sys.stderr)
         if args.summary:
-            result = load_json(path)
             print(f"Candidate {candidate['id']} | evaluation {result['eval_id']}", file=sys.stderr)
             for case in result["cases"]:
                 print(
@@ -223,8 +235,11 @@ def _review(args):
                     f"({case['baseline']['status']} -> {case['candidate']['status']})",
                     file=sys.stderr,
                 )
-            print(f"Paired: {result['paired_comparisons']}/{len(result['cases'])}", file=sys.stderr)
+            print(f"Paired: {result['paired_comparisons']}/{result['planned_cases']}", file=sys.stderr)
+            for name in result["load_coverage"]["unconfirmed"]:
+                print(f"No load evidence for changed file: {name}", file=sys.stderr)
         print(path)
+        return int(result["status"] != "complete")
     else:
         print(apply(root, report, candidate, args.target))
     return 0
@@ -271,7 +286,9 @@ def main(argv=None):
             print(init_example(args.directory, args.engine_source, args.editor_variant))
             return 0
         if args.action == "check":
-            _, tasks, _, _, revision, _ = prepare_experiment(args.config, args.engine)
+            settings, tasks, _, _, revision, _ = prepare_experiment(args.config, args.engine)
+            for warning in limit_warnings(settings):
+                print(f"Warning: {warning}", file=sys.stderr)
             print(json.dumps({"engine": args.engine, "revision": revision,
                               "task_counts": {split: len(rows) for split, rows in tasks.items()}}))
             return 0

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .artifacts import fingerprint
 from ..runtime.commands import write_json
+from ..runtime.scope import ScopeViolation, check_directory, record_rejection
 
 
 def apply(root, report, candidate, target):
@@ -49,6 +50,13 @@ def apply(root, report, candidate, target):
                 raise ValueError("Candidate changed during staging")
             if fingerprint(component) != expected:
                 raise ValueError("Target Harness changed while staging the candidate")
+            if component.is_dir():
+                try:
+                    check_directory(component, staged)
+                except ScopeViolation as exc:
+                    data["violations"] = exc.violations
+                    record_rejection(root / "scope-rejections.jsonl", "before-apply", candidate["id"], exc.violations)
+                    raise
             data["backup"] = str(backup)
             write_json(receipt, data)
             os.rename(component, backup)

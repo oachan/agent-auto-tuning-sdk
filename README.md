@@ -50,12 +50,39 @@ wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，�
 
 [輪詢範例](examples/polling/README.md) 展示自訂 Agent、editor、選擇器和獨立評分器。從原始碼執行時，在根目錄安裝 SDK，將範例指令中的 `polling/prepare.py` 改為 `examples/polling/prepare.py`，接入說明見[指南](agent_auto_tuning/ledger_example/GUIDE.md)。
 
+### 費用與執行限制
+
+接上付費模型前，在設定檔加入以下欄位。
+
+```json
+{
+  "budget": {
+    "max_usd": 50,
+    "estimates_usd": {"agent_command": 0.09, "editor_command": 0.2, "selection_command": 0, "evaluation_command": 0},
+    "ledger": "round-1.jsonl"
+  },
+  "env": ["ANTHROPIC_API_KEY"],
+  "readable_paths": ["./reference-docs"]
+}
+```
+
+- **`budget`**　每次呼叫前先保留預估費用，加上已用金額超過 `max_usd` 就停止。命令結束後改用 stdout 回報的 `usage.cost_usd`。預估大於 0 的命令成功卻沒回報費用時，視為用量不明並停止。逾時或失敗且沒回報時，以預估費用計入。預估設為 0 代表該命令不使用付費模型。單次實際費用高於預估時，總額可能略微超出上限，預估值宜取偏高的數字。
+- **`ledger`**　同一輪的多次執行指定同一個檔案，就會共用上限。省略時每次執行各自計算，`evaluate` 計入原本的執行。
+- **`env`**　命令只收到 `PATH`、`HOME` 等基本變數與這裡列出的名稱。紀錄不保存變數值。
+- **`readable_paths`**　設定後，Agent 與 editor 只能讀取工作目錄、命令本身的檔案、Python 環境、系統檔案與列出的路徑，讀不到任務檔、答案與其他執行紀錄。不需要額外路徑時設為空陣列。僅支援 macOS，使用系統內建的 `sandbox-exec`。網路與其他本機權限不受限制，不能視為完整沙箱。
+
+未設定 `budget` 或 `readable_paths` 時會顯示警告並照常執行。因費用停止的執行標為 `incomplete`，已完成的紀錄會保留，但不能採用。
+
+### 可修改的檔案
+
+Harness² 候選只能修改 `systemprompt.md`、`guardrails.md`、`LongTermMEMORY.md`、`tool_descriptions/tool_guidance.md`、`skills/<name>/SKILL.md` 與 `sub_agents/<name>/AGENT.md`。腳本、hooks、plugin 與其他檔案必須和原版相同。試跑前、保留集評估前與 `apply` 前各檢查一次，違規會記錄在執行目錄的 `scope-rejections.jsonl`，不提供略過選項。舊版 SDK 產生的 Harness² 執行沒有這項檢查，須重跑後才能評估或採用。
+
 ### 程式碼結構
 
 | 位置 | 職責 |
 | --- | --- |
 | `agent_auto_tuning/engines/` | 原生引擎版本、安裝與 Harness²／WikiSkill adapter |
-| `agent_auto_tuning/runtime/` | 命令執行、工作區快照與歷史 Trace 匯入 |
+| `agent_auto_tuning/runtime/` | 命令執行、費用與讀取限制、可修改檔案白名單、工作區快照與歷史 Trace 匯入 |
 | `agent_auto_tuning/review/` | Lesson 與候選差異讀取、獨立評估、候選採用 |
 | `agent_auto_tuning/ledger_example/` | 隨套件安裝的可執行帳務範例 |
 
