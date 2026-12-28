@@ -86,7 +86,7 @@ class Trace:
         self.count += 1
 
 
-def load_harness(entry, trace):
+def load_harness(entry, trace, protocol=PROTOCOL):
     """Join every Harness text file into the system prompt and record its exact version."""
     root = entry.parent
     parts = []
@@ -98,7 +98,7 @@ def load_harness(entry, trace):
         else:
             trace.add("harness_file_loaded", path=path.relative_to(root).as_posix(), sha256=digest)
         parts.append(raw.decode("utf-8").strip())
-    return "\n\n".join([*filter(None, parts), PROTOCOL])
+    return "\n\n".join([*filter(None, parts), protocol])
 
 
 def main():
