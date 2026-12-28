@@ -73,6 +73,10 @@ wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，�
 
 未設定 `budget` 或 `readable_paths` 時會顯示警告並照常執行。因費用停止的執行標為 `incomplete`，已完成的紀錄會保留，但不能採用。
 
+### 記錄真實案例
+
+`agent-tune case` 保存真實執行的案例，供人挑選調校題目。只有經人確認、起因是指令或工具使用說明的失敗，才列為調校依據。欄位與流程見 [案例紀錄格式](docs/case-record.md)。
+
 ### 選候選與採用門檻
 
 在設定檔加入 `acceptance`，條件會隨執行一起保存，之後不能更改。沒有登記的執行仍可查看差異與評估報告，但不能 `apply`。
@@ -80,6 +84,7 @@ wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，�
 ```json
 {
   "acceptance": {
+    "training": {"repeats": 1},
     "validation": {"min_additional_correct": 1, "repeats": 1},
     "holdout": {"min_additional_correct": 6, "repeats": 3, "manual_rule": "./manual-harness"},
     "must_not_worsen": ["quality.wrong", "quality.other_content_kept"]
@@ -87,22 +92,26 @@ wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，�
 }
 ```
 
-1. **選候選**　引擎結束後，`run` 用 `validation` 任務比較原版與各候選，凍結答對最多的一個。同分時取 `status` 列出的第一個。內容與原版相同或重複的候選不會重跑。沒有候選勝過原版時就停止，不能進入驗收。
-2. **驗收**　`evaluate` 用 `holdout` 任務比較原版與凍結的候選，結果為 `passed`、`failed` 或 `undetermined`。
-3. **採用**　只有 `passed` 才能 `apply`，沒有略過選項。
+1. **開跑檢查**　引擎啟動前，`run` 先讓原版做一次 `train` 任務並評分。全部答對時狀態為 `stopped`，不啟動引擎，也不呼叫 editor。至少一題確定答錯才繼續。沒有確定答錯、但有題目無法判定時，狀態為 `incomplete`，並列出每題原因。Agent 執行錯誤與評分器故障不算答錯。
+2. **選候選**　引擎結束後，`run` 用 `validation` 任務比較原版與各候選，凍結答對最多的一個。同分時取 `status` 列出的第一個。內容與原版相同或重複的候選不會重跑。沒有候選勝過原版時就停止，不能進入驗收。
+3. **驗收**　`evaluate` 用 `holdout` 任務比較原版與凍結的候選，結果為 `passed`、`failed` 或 `undetermined`。
+4. **採用**　只有 `passed` 才能 `apply`，沒有略過選項。
 
 | 設定 | 說明 |
 | --- | --- |
+| `training.repeats` | 選填，開跑檢查每題執行幾次，預設為 1。每次都答對才算通過 |
 | `min_additional_correct` | 至少要比原版多答對幾題。`holdout` 必填，`validation` 預設為 1 |
-| `repeats` | 每題重跑次數，取多數，須為奇數。`holdout` 必填，`validation` 預設為 1 |
+| `validation` 與 `holdout` 的 `repeats` | 每題重跑次數，取多數，須為奇數。`holdout` 必填，`validation` 預設為 1 |
 | `must_not_worsen` | 評分器回傳的 `quality` 或 `behavior` 欄位。數值視為錯誤數，不能增加。布林值不能由 true 變 false。重跑時比較兩邊最差的一次 |
 | `protected_tasks` | 選填。原版答對時，候選也必須答對的 `holdout` 任務 ID |
 | `manual_rule` | 選填。人工規則版本的完整 `harness/` 目錄或 `SKILL.md`，須放在 `project` 外。其他條件都通過後才執行，候選答對的題數不能比它少 |
 | `max_p_value` | 選填，未設定就不檢查。以結果有變的題目做雙尾符號檢定 |
 | `max_cost_ratio` | 選填，未設定就不檢查。候選每題的 Agent 費用除以原版的上限 |
 
-- 評分器必須回傳布林值 `success`。使用內建評分時，參考答案也要包含 `validation` 任務。`acceptance` 需要同時設定 `budget`。
+- 評分器必須回傳布林值 `success`。使用內建評分時，參考答案也要包含 `train` 與 `validation` 任務。`acceptance` 需要同時設定 `budget`。
 - 有題目無法判定、修改的檔案缺少載入證據、驗收時有呼叫的費用不明或費用上限用完時，結果為 `undetermined`，同樣不能採用。已確定違反任一條件時為 `failed`。
+- 開跑檢查的費用計入 `budget`，結果存於 `start-check/report.json`，`status` 會顯示題數、執行次數與有回報費用的次數。結果不會傳給引擎或 editor。沒有登記 `acceptance` 的設定檔不做這項檢查，流程與舊版相同。
+- 已登記 `acceptance` 的舊設定檔會自動加上這項檢查。使用內建評分時，須先補上 `train` 任務的參考答案，否則 `check` 與 `run` 會報錯。
 - `passed` 與 `failed` 是最終結果，不能重跑。`undetermined` 可以由人排除問題後再執行一次 `evaluate`。
 - 每次使用保留集都會記錄在 `output_dir` 的 `holdout-usage.jsonl`。同一組題目用過時會提醒，是否更換由人決定。
 
@@ -117,6 +126,7 @@ Harness² 候選只能修改 `systemprompt.md`、`guardrails.md`、`LongTermMEMO
 | `agent_auto_tuning/engines/` | 原生引擎版本、安裝與 Harness²／WikiSkill adapter |
 | `agent_auto_tuning/runtime/` | 命令執行、費用與讀取限制、可修改檔案白名單、工作區快照與歷史 Trace 匯入 |
 | `agent_auto_tuning/review/` | Lesson 與候選差異讀取、驗證集選候選、獨立評估、採用門檻、候選採用 |
+| `agent_auto_tuning/cases.py` | 真實案例的保存、人工確認與統計 |
 | `agent_auto_tuning/ledger_example/` | 隨套件安裝的可執行帳務範例 |
 
 `agent_auto_tuning/cli.py` 是 `agent-tune` 的命令入口，`setup.py` 負責初始化範例。

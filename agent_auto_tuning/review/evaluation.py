@@ -159,7 +159,7 @@ def _rollup(cases):
 
 
 def _optimization_cost(root, report):
-    folders = (root / report["native"], root / "selection")
+    folders = (root / "start-check", root / report["native"], root / "selection")
     executions = [run for folder in folders for path in folder.rglob("execution.json")
                   if (run := load_json(path)).get("origin") != "historical"]
     costs = [reported_cost(run["stdout"]) for run in executions]
