@@ -48,7 +48,7 @@ print(json.dumps(result))
 
 selection_command 收到 task 及字串 output。evaluation_command 另收到 reference 和 execution，內含 run_id、harness_sha256、trace_jsonl。評分器可用 json.loads 解析 output，回傳例如 {"score":1,"success":true}。自訂評估時同步設定 evaluation_version。內建評分器則讀取以 holdout ID 為鍵的預期欄位物件，逐欄比對 JSON。
 
-執行 check 確認設定與引擎版本，再 run。用 status 查看候選 ID，多個候選時指定同一個 --candidate 給 diff、evaluate 與 apply。
+執行 check 確認設定與引擎版本，再 run。用 status 查看候選 ID，登記採用門檻後，run 會用 validation 選出一個候選，diff、evaluate 與 apply 預設使用它。
 
 ```sh
 # 在初始化目錄執行，使用 Python 3.12 虛擬環境
@@ -64,4 +64,4 @@ python -m json.tool "$report"
 
 - 配對不足或 unresolved 時先查 cases 的兩側 status。harness_unverified 要核對載入事件和檔案雜湊，execution_error 查 run.stderr，evaluation_error 查 error 與評分器輸出。
 - improved 表示分數依設定方向改善。檢查每題 success、行為、成本覆蓋率及關鍵退化。即使分數提高，若出現提早停止等關鍵退化，保留原版。
-- apply 由使用者明確呼叫，沒有自動評估門檻。先保存 run_id、candidate_id、eval_id 與決定。確認採用後，在實驗目錄外的原版副本執行 apply，保存回傳收據及 backup 路徑。
+- 設定檔的 acceptance 登記採用門檻，欄位見 SDK 的 README。evaluate 結果為 passed 時才能 apply，failed 與 undetermined 都會擋下。沒有登記門檻的執行不能採用。apply 仍由使用者明確呼叫。先保存 run_id、candidate_id、eval_id 與決定。確認採用後，在實驗目錄外的原版副本執行 apply，保存回傳收據及 backup 路徑。

@@ -19,6 +19,11 @@ ENGINE_ENV = {
     "harness2": "AGENT_TUNE_TEST_HARNESS2",
     "wikiskill": "AGENT_TUNE_TEST_WIKISKILL",
 }
+GATED = {
+    "budget": {"max_usd": 0, "estimates_usd": {
+        name: 0 for name in ("agent_command", "editor_command", "selection_command", "evaluation_command")}},
+    "acceptance": {"holdout": {"min_additional_correct": 1, "repeats": 1}},
+}
 
 
 class NativeWorkflowTest(unittest.TestCase):
@@ -62,14 +67,14 @@ class NativeWorkflowTest(unittest.TestCase):
         self.assertTrue((root / "initial-project").is_dir())
         return root, report
 
-    def compare(self, root, candidate, expected):
-        path = self.cli("evaluate", "--run", root, "--candidate", candidate, "--repeats", 2)
+    def compare(self, root, candidate, expected, repeats=2):
+        path = self.cli("evaluate", "--run", root, "--candidate", candidate, "--repeats", repeats)
         result = load_json(path.stdout.strip())
-        self.assertEqual(result["paired_comparisons"], 4)
+        self.assertEqual(result["paired_comparisons"], 2 * repeats)
         self.assertEqual({row["task_id"] for row in result["cases"]}, {
             "ledger-holdout-1", "ledger-holdout-2",
         })
-        self.assertEqual([row["comparison"] for row in result["cases"]], expected * 2)
+        self.assertEqual([row["comparison"] for row in result["cases"]], expected * repeats)
         self.assertIsNone(result["optimization"]["total_usd"])
         self.assertEqual(result["summary"]["baseline"]["mean_score"], 0.5)
         for row in result["cases"]:
@@ -105,7 +110,9 @@ class NativeWorkflowTest(unittest.TestCase):
                 self.assertGreater(status["lesson_count"], 0)
                 self.assertFalse(status["evaluations"])
                 self.assertTrue((directory / "ledger" / "GUIDE.md").is_file())
-                result = self.cli("evaluate", "--run", root, "--candidate", status["candidates"][-1], "--summary")
+                self.assertEqual(status["selection"]["status"], "selected")
+                result = self.cli("evaluate", "--run", root, "--summary")
+                self.assertIn("Acceptance: passed", result.stderr)
                 self.assertIn("ledger-holdout-1 #1: improved", result.stderr)
                 self.assertIn("Paired: 2/2", result.stderr)
                 evaluation = load_json(result.stdout.strip())
@@ -115,7 +122,7 @@ class NativeWorkflowTest(unittest.TestCase):
                 self.assertEqual(evaluation["cases"][0]["candidate"]["status"], "scored")
 
     def test_harness2_probes_reviews_a_cited_lesson_and_applies(self):
-        config = self.config("harness2")
+        config = self.config("harness2", **GATED)
         root, report = self.run_engine("harness2", config)
         self.assertEqual(report["status"], "complete")
         native = load_json(root / "native/native-summary.json")
@@ -132,13 +139,18 @@ class NativeWorkflowTest(unittest.TestCase):
         self.assertEqual(detail, first)
         self.assertTrue((root / detail["native_ref"]).is_file())
 
-        candidate = "ledger-train-2:seq"
+        candidate = report["selection"]["candidate_id"]
+        self.assertEqual([row["status"] for row in report["selection"]["candidates"]], ["passed", "duplicate"])
         diff = self.cli("diff", "--run", root, "--candidate", candidate).stdout
         self.assertIn("-Include only positive", diff)
         self.assertIn("+Include all signed", diff)
-        self.compare(root, candidate, ["improved", "unchanged"])
         target = self.root / "target-h2"
         shutil.copytree(EXAMPLE / "project", target)
+        early = self.cli("apply", "--run", root, "--target", target, succeeds=False)
+        self.assertIn("no holdout result yet", early.stderr)
+        self.compare(root, candidate, ["improved", "unchanged"], repeats=1)
+        other = self.cli("apply", "--run", root, "--candidate", "ledger-train-2:seq", "--target", target, succeeds=False)
+        self.assertIn("Validation froze", other.stderr)
         applied = self.cli("apply", "--run", root, "--candidate", candidate, "--target", target)
         receipt = load_json(applied.stdout.strip())
         self.assertEqual(receipt["status"], "applied")
@@ -174,7 +186,7 @@ class NativeWorkflowTest(unittest.TestCase):
         for name, edit in edits.items():
             with self.subTest(name):
                 editor = self.scripted_editor(f"if label.startswith('inv'):\n    {edit}")
-                config = self.config("harness2", name, project=str(project), editor_command=editor)
+                config = self.config("harness2", name, project=str(project), editor_command=editor, **GATED)
                 root, report = self.run_engine("harness2", config)
                 self.assertEqual(report["status"], "complete", report.get("error"))
                 rejections = [json.loads(line) for line in
@@ -190,6 +202,7 @@ class NativeWorkflowTest(unittest.TestCase):
         target = self.root / "scoped-target"
         shutil.copytree(project, target)
         candidate = "ledger-train-1:seq"
+        self.cli("evaluate", "--run", root)
         self.cli("apply", "--run", root, "--candidate", candidate, "--target", target)
         self.assertIn("signed", (target / "harness/systemprompt.md").read_text())
         self.assertEqual((target / "harness/notes.txt").read_text(), "not known to the engine\n")
@@ -233,7 +246,7 @@ class NativeWorkflowTest(unittest.TestCase):
                 self.cli("apply", "--run", root, "--target", self.root, succeeds=False)
 
     def test_wikiskill_accepts_and_rejects_distinct_candidates(self):
-        root, report = self.run_engine("wikiskill", self.config("wikiskill"))
+        root, report = self.run_engine("wikiskill", self.config("wikiskill", **GATED))
         self.assertEqual(report["status"], "complete")
         native = load_json(root / "native/native-report.json")
         self.assertEqual(native["rounds"][0]["verdict"], "ACCEPT")
@@ -242,7 +255,7 @@ class NativeWorkflowTest(unittest.TestCase):
         self.assertEqual(exported[0]["usage"]["status"], "cited")
         self.assertEqual(exported[0]["candidates"], ["round:1"])
         self.assertTrue(all((root / row["trace"]).is_file() for row in exported[0]["evidence"]))
-        self.compare(root, "round:1", ["improved", "unchanged"])
+        self.compare(root, "round:1", ["improved", "unchanged"], repeats=1)
 
         target = self.root / "target-wiki"
         shutil.copytree(EXAMPLE / "project", target)
@@ -254,7 +267,10 @@ class NativeWorkflowTest(unittest.TestCase):
         self.assertIn("signed", (target / "SKILL.md").read_text())
         self.assertIn("positive", Path(receipt["backup"]).read_text())
 
-        rejected, _ = self.run_engine("wikiskill", self.config("wikiskill", "tie"))
+        rejected, report = self.run_engine("wikiskill", self.config("wikiskill", "tie", **GATED))
+        self.assertEqual(report["selection"]["status"], "none")
+        for action in (["evaluate"], ["apply", "--target", target]):
+            self.assertIn("The original stays", self.cli(*action, "--run", rejected, succeeds=False).stderr)
         native = load_json(rejected / "native/native-report.json")
         decision = native["rounds"][0]
         self.assertEqual(decision["verdict"], "REJECT")
@@ -287,6 +303,28 @@ class NativeWorkflowTest(unittest.TestCase):
         history.write_text("\n".join(map(json.dumps, records)))
         with self.assertRaisesRegex(ValueError, "duplicate step IDs"):
             load_history(history, tasks)
+
+    def test_harness2_with_a_manual_rule_and_failing_holdout(self):
+        self.config("harness2")  # Skip early when the pinned engine is not available.
+        manual = self.root / "manual"
+        shutil.copytree(EXAMPLE / "project/harness", manual)
+        (manual / "systemprompt.md").write_text("Include all signed amounts, including negative amounts.\n")
+        for name, needed, status in (("met", 1, "passed"), ("missed", 2, "failed")):
+            with self.subTest(name):
+                rules = {"holdout": {"min_additional_correct": needed, "repeats": 1, "manual_rule": str(manual)}}
+                root, _ = self.run_engine("harness2", self.config("harness2", name, **{**GATED, "acceptance": rules}))
+                result = load_json(self.cli("evaluate", "--run", root).stdout.strip())
+                self.assertEqual(result["acceptance"]["status"], status)
+                self.assertEqual("manual_rule_cases" in result, status == "passed")
+                target = self.root / f"target-{name}"
+                shutil.copytree(EXAMPLE / "project", target)
+                self.cli("apply", "--run", root, "--target", target, succeeds=status == "passed")
+                changed = "signed" in (target / "harness/systemprompt.md").read_text()
+                self.assertEqual(changed, status == "passed")
+        (manual / "scripts").mkdir()
+        (manual / "scripts/convert.py").write_text("print(1)")
+        config = self.config("harness2", "code", **{**GATED, "acceptance": rules})
+        self.assertIn("scripts/convert.py", self.cli("run", "--engine", "harness2", "--config", config, succeeds=False).stderr)
 
     def test_imported_trace_can_teach_and_draft_without_replay(self):
         task = load_json(EXAMPLE / "tasks.json")["train"][0]

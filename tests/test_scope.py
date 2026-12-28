@@ -6,7 +6,7 @@ from pathlib import Path
 
 from agent_auto_tuning.review.adoption import apply
 from agent_auto_tuning.review.artifacts import fingerprint
-from agent_auto_tuning.runtime.commands import load_json
+from agent_auto_tuning.runtime.commands import load_json, write_json
 from agent_auto_tuning.runtime.scope import ScopeViolation, assemble, check_directory, check_tree, is_editable
 
 BASE = {
@@ -98,7 +98,16 @@ class ScopeTest(unittest.TestCase):
         root = self.root / name
         write(root / "initial/harness", BASE)
         write(root / "candidate", tree)
-        report = {"status": "complete", "source_preserved": True, "initial_project": "initial", "run_id": name}
+        # Pretend validation and holdout passed, so only the last scope check can stop the candidate.
+        rules, version = {"holdout": {}}, fingerprint(root / "candidate")
+        report = {"status": "complete", "source_preserved": True, "initial_project": "initial", "run_id": name,
+                  "settings": {"acceptance": rules},
+                  "selection": {"status": "selected", "candidate_id": "task:seq", "fingerprint": version}}
+        (root / "evaluations/one").mkdir(parents=True)
+        write_json(root / "evaluations/one/report.json", {
+            "run_id": name, "candidate_id": "task:seq", "candidate_fingerprint": version, "eval_id": "one",
+            "acceptance": {"status": "passed", "rules": rules},
+        })
         return root, report, {"id": "task:seq", "target": "harness", "source": "candidate"}
 
     def test_apply_rejects_program_changes_without_an_earlier_check(self):

@@ -27,5 +27,9 @@ def init_example(directory, engine_source, variant="candidate"):
         "editor_command": [*command, "editor", variant],
         "selection_command": [*command, "score"],
         "evaluation_references": "ledger/evaluation-references.json",
+        "budget": {"max_usd": 0, "estimates_usd": {
+            "agent_command": 0, "editor_command": 0, "selection_command": 0,
+        }},
+        "acceptance": {"holdout": {"min_additional_correct": 1, "repeats": 1}},
     })
     return config

@@ -86,6 +86,7 @@ class Limits:
         self.budget = settings.get("budget")
         self.ledger = Path((self.budget or {}).get("ledger") or self.root / "usage.jsonl")
         self.stopped = None
+        self.unknown_calls = 0
         self.lock = threading.Lock()
 
     @contextmanager
@@ -134,6 +135,9 @@ class Limits:
         status = "reported" if cost is not None else "free" if free else "unknown"
         with self._entries() as (_, append):
             append({"id": call["id"], "usd": call["usd"] if cost is None else cost, "status": status})
+        if status == "unknown":
+            with self.lock:
+                self.unknown_calls += 1
         if status == "unknown" and succeeded:
             self.stopped = f"Budget stop: {call['command']} succeeded without reporting usage.cost_usd"
             raise BudgetExceeded(self.stopped)
