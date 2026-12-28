@@ -12,11 +12,15 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from .engines.install import ENGINES, install_engine, verify_checkout
+from .review.acceptance import validate_acceptance, validate_acceptance_tasks
 from .review.adoption import apply
-from .review.artifacts import candidate_diff, choose_candidate, fingerprint, native_artifacts
+from .review.artifacts import assemble_candidates, candidate_diff, choose_candidate, fingerprint, native_artifacts
 from .review.evaluation import evaluate, validate_references
+from .review.selection import acceptance_reports, select_candidate
 from .runtime.commands import load_json, sha256, write_json
 from .runtime.history import draft_lessons, load_history
+from .runtime.limits import BudgetExceeded, Limits, limit_warnings, validate_limits
+from .runtime.scope import check_directory
 from .runtime.workspace import workspace_manifest
 from .setup import init_example
 
@@ -93,6 +97,8 @@ def load_settings(config, engine):
         raise ValueError("timeout must be a positive integer")
     if not isinstance(settings.get("engine_options", {}), dict):
         raise ValueError("engine_options must be an object")
+    validate_limits(settings, config.parent)
+    validate_acceptance(settings, config.parent)
     return settings
 
 
@@ -116,20 +122,50 @@ def prepare_experiment(config, engine):
     if settings.get("evaluation_references"):
         references = load_json(settings["evaluation_references"])
         if not isinstance(references, dict):
-            raise ValueError("evaluation_references must map holdout task IDs to private values")
+            raise ValueError("evaluation_references must map task IDs to private values")
         if not settings.get("evaluation_command"):
             validate_references(tasks["holdout"], references)
     if adapter:
+        validate_acceptance_tasks(settings, tasks)
+        if settings.get("acceptance") and not settings.get("evaluation_command"):
+            validate_references(tasks["validation"], references or {}, "validation")
+            validate_references(tasks["holdout"], references or {})
         entry = project / ("harness/systemprompt.md" if engine == "harness2" else "SKILL.md")
         if not entry.is_file():
             raise ValueError(f"Missing initial Harness or Skill: {entry}")
     return settings, tasks, history, adapter, revision, references
 
 
+def _warnings(settings):
+    warnings = limit_warnings(settings)
+    if "acceptance" not in settings and not settings.get("history_only"):
+        warnings.append("no acceptance rules are registered, so no candidate from this run can be applied")
+    return warnings
+
+
+def _snapshot_manual_rule(root, report, initial, target):
+    """Keep the hand-written rule with the run. It may change only what a candidate may change."""
+    source = Path(report["settings"]["acceptance"]["holdout"]["manual_rule"])
+    copy = root / "manual-rule" / target
+    copy.parent.mkdir()
+    if target == "harness":
+        if not source.is_dir():
+            raise ValueError("manual_rule must be a complete Harness directory")
+        shutil.copytree(source, copy)
+        check_directory(initial / target, copy)
+    else:
+        if not source.is_file():
+            raise ValueError("manual_rule must be a Skill file")
+        shutil.copy2(source, copy)
+    report["manual_rule_fingerprint"] = fingerprint(copy)
+
+
 def run_experiment(config, engine):
     settings, tasks, history, adapter, revision, references = prepare_experiment(config, engine)
     project = Path(settings["project"])
     output = Path(settings["output_dir"])
+    for warning in _warnings(settings):
+        print(f"Warning: {warning}", file=sys.stderr)
     before = workspace_manifest(project)
     root = output / uuid.uuid4().hex
     root.mkdir(parents=True)
@@ -139,6 +175,7 @@ def run_experiment(config, engine):
         raise ValueError("Project changed during snapshot")
     native = root / "native"
     native.mkdir()
+    limits = Limits(settings, root)
     report = {
         "run_id": root.name, "engine": engine, "engine_revision": revision,
         "settings": settings, "task_order": {split: [row["id"] for row in tasks[split]] for split in SPLITS},
@@ -156,23 +193,32 @@ def run_experiment(config, engine):
         write_json(root / "evaluation-references.json", references)
         report["reference_snapshot_sha256"] = sha256(root / "evaluation-references.json")
 
+    rules = settings.get("acceptance") if adapter else None
     try:
+        if rules and "manual_rule" in rules["holdout"]:
+            _snapshot_manual_rule(root, report, initial, "harness" if engine == "harness2" else "SKILL.md")
         if adapter is None:
-            report["status"] = draft_lessons(native, settings, history, initial)
+            report["status"] = draft_lessons(native, settings, history, initial, limits)
             report["effectiveness"] = "unverified"
         else:
             with (native / "controller.log").open("w", encoding="utf-8") as log, redirect_stdout(log):
                 report["status"] = adapter.run(
-                    native, settings, {split: tasks[split] for split in ("train", "validation")}, initial,
+                    native, settings, {split: tasks[split] for split in ("train", "validation")}, initial, limits,
                 )
             if report["status"] == "complete":
-                candidates, _ = native_artifacts(root, report)
-                report["candidate_fingerprints"] = {
-                    row["id"]: fingerprint(root / row["source"]) for row in candidates
-                }
+                report["candidate_fingerprints"], report["rejected_candidates"] = assemble_candidates(root, report)
+                if rules and not limits.stopped:
+                    report["selection"] = select_candidate(root, report, limits)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         report["status"] = "failed"
         report["error"] = str(exc)
+    except BudgetExceeded:
+        pass
+    if limits.stopped:
+        # Native engines may absorb the stop as failed trials, so the budget decides the status.
+        report["status"] = "incomplete"
+        report["error"] = limits.stopped
+    report["spending"] = limits.summary()
     report["source_preserved"] = workspace_manifest(project) == before
     write_json(root / "report.json", report)
     return root, report
@@ -186,7 +232,13 @@ def _review(args):
         print(json.dumps({
             "run_id": report["run_id"], "engine": report["engine"],
             "status": report["status"], "error": report.get("error"),
+            "spending": report.get("spending"), "rejected_candidates": report.get("rejected_candidates", {}),
             "candidates": [item["id"] for item in candidates], "lesson_count": len(lessons),
+            "selection": report.get("selection"),
+            "acceptance": [
+                {"evaluation_id": item["eval_id"], "status": item["acceptance"]["status"]}
+                for item in acceptance_reports(root)
+            ],
             "evaluations": sorted(str(path) for path in (root / "evaluations").glob("*/report.json")),
         }, ensure_ascii=False, indent=2))
         return 0
@@ -209,11 +261,38 @@ def _review(args):
     initial = root / report["initial_project"]
     if workspace_manifest(initial) != report["initial_manifest"]:
         raise ValueError("Initial project snapshot changed since the experiment")
-    candidate = choose_candidate(root, report, args.candidate)
+    # Validation already chose one, so it is the default for every review command.
+    selected = args.candidate or (report.get("selection") or {}).get("candidate_id")
+    candidate = choose_candidate(root, report, selected, viewing=args.action == "diff")
     if args.action == "diff":
         print(candidate_diff(root, report, candidate), end="")
     elif args.action == "evaluate":
-        print(evaluate(root, report, candidate, args.repeats))
+        path = evaluate(root, report, candidate, args.repeats)
+        result = load_json(path)
+        if result["stop_reason"]:
+            print(result["stop_reason"], file=sys.stderr)
+        if result["holdout_usage"]["earlier_uses"]:
+            print(f"Warning: these holdout tasks were already used {result['holdout_usage']['earlier_uses']} times. "
+                  "Replace them if an earlier result shaped the design or the candidate", file=sys.stderr)
+        if "acceptance" in result:
+            print(f"Acceptance: {result['acceptance']['status']}", file=sys.stderr)
+            for check in result["acceptance"]["checks"]:
+                details = {key: value for key, value in check.items() if key not in ("name", "status")}
+                print(f"  {check['name']}: {check['status']} {json.dumps(details, ensure_ascii=False)}",
+                      file=sys.stderr)
+        if args.summary:
+            print(f"Candidate {candidate['id']} | evaluation {result['eval_id']}", file=sys.stderr)
+            for case in result["cases"]:
+                print(
+                    f"{case['task_id']} #{case['repeat']}: {case['comparison']} "
+                    f"({case['baseline']['status']} -> {case['candidate']['status']})",
+                    file=sys.stderr,
+                )
+            print(f"Paired: {result['paired_comparisons']}/{result['planned_cases']}", file=sys.stderr)
+            for name in result["load_coverage"]["unconfirmed"]:
+                print(f"No load evidence for changed file: {name}", file=sys.stderr)
+        print(path)
+        return int(result["status"] != "complete")
     else:
         print(apply(root, report, candidate, args.target))
     return 0
@@ -225,7 +304,7 @@ def main(argv=None):
     install = sub.add_parser("install-engine", help="Download a pinned native engine")
     install.add_argument("engine", choices=ENGINES)
     install.add_argument("--directory", type=Path, required=True)
-    init = sub.add_parser("init", help="Copy a runnable local ledger example")
+    init = sub.add_parser("init", help="Copy a runnable example and ledger/GUIDE.md for custom Agents")
     init.add_argument("--directory", type=Path, required=True)
     init.add_argument("--engine-source", type=Path, required=True)
     init.add_argument("--editor-variant", choices=("candidate", "tie"), default="candidate")
@@ -246,7 +325,9 @@ def main(argv=None):
         command.add_argument("--run", type=Path, required=True)
         command.add_argument("--candidate")
         if action == "evaluate":
-            command.add_argument("--repeats", type=int, default=1)
+            command.add_argument("--repeats", type=int, help="Defaults to the registered number, or 1")
+            command.add_argument("--summary", action="store_true",
+                                 help="Print per-task comparisons to stderr, keeping the report path on stdout")
         elif action == "apply":
             command.add_argument("--target", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -258,7 +339,9 @@ def main(argv=None):
             print(init_example(args.directory, args.engine_source, args.editor_variant))
             return 0
         if args.action == "check":
-            _, tasks, _, _, revision, _ = prepare_experiment(args.config, args.engine)
+            settings, tasks, _, _, revision, _ = prepare_experiment(args.config, args.engine)
+            for warning in _warnings(settings):
+                print(f"Warning: {warning}", file=sys.stderr)
             print(json.dumps({"engine": args.engine, "revision": revision,
                               "task_counts": {split: len(rows) for split, rows in tasks.items()}}))
             return 0
@@ -270,6 +353,11 @@ def main(argv=None):
     print(root)
     if report.get("error"):
         print(report["error"], file=sys.stderr)
+    selection = report.get("selection")
+    if selection:
+        print(f"Validation: {selection['candidate_id']} is frozen for acceptance" if selection["candidate_id"] else
+              f"Validation: {selection['status']}, no candidate beat the original. The original stays",
+              file=sys.stderr)
     return int(report["status"] not in ("complete", "draft") or not report["source_preserved"])
 
 

@@ -79,7 +79,7 @@ def materialize_history(record, expected, folder):
     return execution
 
 
-def draft_lessons(root, settings, history, project):
+def draft_lessons(root, settings, history, project, limits):
     """Review imported evidence when fresh validation runs cannot be performed."""
     workspace = root / "workspace"
     shutil.copytree(project, workspace)
@@ -99,7 +99,7 @@ def draft_lessons(root, settings, history, project):
     result = response(invoke(
         settings["editor_command"],
         {"role": "maintainer", "context": {"training_records": training_records, "historical_only": True}},
-        workspace, root / "editor", timeout=settings["timeout"],
+        workspace, root / "editor", name="editor_command", limits=limits, timeout=settings["timeout"],
     ))
     allowed = {row["run_id"] for row in evidence}
     for pattern in result["patterns"]:

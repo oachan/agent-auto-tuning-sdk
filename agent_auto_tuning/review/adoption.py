@@ -7,12 +7,15 @@ import uuid
 from pathlib import Path
 
 from .artifacts import fingerprint
+from .selection import require_passed
 from ..runtime.commands import write_json
+from ..runtime.scope import ScopeViolation, check_directory, record_rejection
 
 
 def apply(root, report, candidate, target):
     if report["status"] != "complete" or not report["source_preserved"]:
         raise ValueError("Adoption requires a completed experiment with an intact original workspace")
+    accepted = require_passed(root, report, candidate)
     target = Path(target).resolve(strict=True)
     if not target.is_dir() or target == root or root in target.parents or target in root.parents:
         raise ValueError("Use a target project directory outside the experiment")
@@ -26,6 +29,7 @@ def apply(root, report, candidate, target):
     replacement = fingerprint(source)
     data = {
         "id": adoption_id, "run_id": report["run_id"], "candidate_id": candidate["id"],
+        "evaluation_id": accepted["eval_id"],
         "target": str(component), "baseline": expected, "candidate": replacement,
         "status": "pending",
     }
@@ -49,6 +53,13 @@ def apply(root, report, candidate, target):
                 raise ValueError("Candidate changed during staging")
             if fingerprint(component) != expected:
                 raise ValueError("Target Harness changed while staging the candidate")
+            if component.is_dir():
+                try:
+                    check_directory(component, staged)
+                except ScopeViolation as exc:
+                    data["violations"] = exc.violations
+                    record_rejection(root / "scope-rejections.jsonl", "before-apply", candidate["id"], exc.violations)
+                    raise
             data["backup"] = str(backup)
             write_json(receipt, data)
             os.rename(component, backup)

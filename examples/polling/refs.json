@@ -1,0 +1,22 @@
+{
+  "instant": [
+    "done",
+    1
+  ],
+  "wait": [
+    "done",
+    3
+  ],
+  "limit": [
+    "pending",
+    3
+  ],
+  "error": [
+    "failed",
+    2
+  ],
+  "last": [
+    "done",
+    2
+  ]
+}

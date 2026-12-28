@@ -8,7 +8,7 @@ from ..runtime.commands import harness_evidence, invoke, load_json, read_text, r
 from ..runtime.history import materialize_history
 
 
-def run(root, settings, tasks, project):
+def run(root, settings, tasks, project, limits):
     options = settings.get("engine_options", {})
     history_path = root.parent / "history.json"
     history = load_json(history_path) if history_path.is_file() else {}
@@ -24,11 +24,15 @@ def run(root, settings, tasks, project):
         rounds=options.get("rounds", 1), min_improvement=options.get("min_improvement", 0),
         direction=options.get("direction", "maximize"),
     )
+    last_error = None
     while True:
         work = product.next_work(native)
         if work["phase"] == "complete" or not work.get("requests"):
             write_json(root / "native-report.json", product_views.report(native))
-            return "complete" if work["phase"] == "complete" else "failed"
+            if work["phase"] != "complete":
+                detail = last_error or f"See {root / 'native-report.json'}"
+                raise RuntimeError(f"WikiSkill {work['phase']}: {detail}")
+            return "complete"
         request = work["requests"][0]
         request_id = request["id"]
         folder = root / "commands" / request_id
@@ -44,19 +48,22 @@ def run(root, settings, tasks, project):
                 materialize_history(historical, sha256(target), folder / "agent")
                 if historical else invoke(
                     settings["agent_command"], {**request["task"], "harness_file": target.name},
-                    workspace, folder / "agent", timeout=settings["timeout"],
+                    workspace, folder / "agent", name="agent_command", limits=limits,
+                    timeout=settings["timeout"],
                 )
             )
             execution["load"] = harness_evidence(execution, expected)
             write_json(folder / "agent/execution.json", execution)
             if execution["status"] != "succeeded":
-                product.record(native, request_id, error=f"Agent {execution['status']}")
+                last_error = f"agent_command {execution['status']}. See {execution['stderr']}"
+                product.record(native, request_id, error=last_error)
                 continue
             try:
                 score = response(invoke(
                     settings["selection_command"],
                     {"task": request["task"], "output": read_text(execution["stdout"])},
-                    workspace, folder / "scorer", timeout=settings["timeout"],
+                    workspace, folder / "scorer", name="selection_command", limits=limits,
+                    timeout=settings["timeout"],
                 ))
                 product.record(
                     native, request_id, output=execution["stdout"], trace=execution["trace"],
@@ -64,6 +71,10 @@ def run(root, settings, tasks, project):
                     success=score.get("success"),
                 )
             except (ValueError, RuntimeError, KeyError, TypeError) as exc:
+                last_error = (
+                    f"selection_command failed for {request_id}: {exc}. "
+                    f"Input contains task and output only. See {folder / 'scorer'}"
+                )
                 # Invalid score values may already have been journaled by WikiSkill.
                 if product.status(native)["phase"] != "needs_attention":
                     product.record(native, request_id, error=f"Scoring failed: {exc}")
@@ -76,7 +87,8 @@ def run(root, settings, tasks, project):
                 row["trace_text"] = read_text(native / row["trace"]["file"])
         result = response(invoke(
             settings["editor_command"], {"role": phase, "context": context},
-            workspace, folder / "editor", timeout=settings["timeout"],
+            workspace, folder / "editor", name="editor_command", limits=limits,
+            timeout=settings["timeout"],
         ))
         if phase == "maintainer":
             target = folder / "patterns.json"

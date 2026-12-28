@@ -20,37 +20,103 @@ run=$(.venv/bin/agent-tune run --engine wikiskill --config "$config")
 .venv/bin/agent-tune status --run "$run"
 .venv/bin/agent-tune lesson list --run "$run"
 .venv/bin/agent-tune diff --run "$run"
-.venv/bin/agent-tune evaluate --run "$run"
+.venv/bin/agent-tune evaluate --run "$run" --summary
 ```
 
-同樣的流程可使用 `harness2`，並用另一個目錄初始化範例。有多個候選時，先用 `status` 查看 ID，再將 `--candidate <id>` 傳給 `diff`、`evaluate` 或 `apply`。實驗資料保存在初始化目錄內的 `runs/`，包含 Trace、原生產物、快照和報告。
+範例預期第一題 improved、第二題 unchanged，配對數 2/2。完整報告路徑印在 stdout。接入自己的 Agent 前請讀 [接入指南](agent_auto_tuning/ledger_example/GUIDE.md)，wheel 使用者可直接開啟初始化後的 `ledger-run/ledger/GUIDE.md`。
+
+同樣的流程可使用 `harness2`，並用另一個目錄初始化範例。有登記採用門檻時，`run` 會用驗證集選出一個候選，後續命令預設使用它。想看其他候選的差異，先用 `status` 查看 ID，再將 `--candidate <id>` 傳給 `diff`。實驗資料保存在初始化目錄內的 `runs/`，包含 Trace、原生產物、快照和報告。
 
 | 引擎 | 釘選版本 |
 | --- | --- |
 | Harness² | [Apache-2.0，6868817](https://github.com/google-research/harness2/tree/6868817518876de8fd170c6a8354daca273b6191) |
 | WikiSkill | [MIT，v0.2.1，da6984c](https://github.com/Stahl-G/wikiskill/tree/da6984caca09d5f81b2336cf3067b59c0c18bb1e) |
 
-用 `lesson inspect --run "$run" <lesson-id>` 查看來源 Trace、步驟與候選。審閱和評估後，可先複製範例的 `ledger/project/`，再執行 `agent-tune apply --run "$run" --target /path/to/copy`。套用時比對目標 Harness 是否仍是當初的版本，成功後保留原版和採用收據。
+用 `lesson inspect --run "$run" <lesson-id>` 查看來源 Trace、步驟與候選。審閱和評估後，可先複製範例的 `ledger/project/`，再執行 `agent-tune apply --run "$run" --target /path/to/copy`。只有通過驗收的候選才能套用。套用時比對目標 Harness 是否仍是當初的版本，成功後保留原版和採用收據。
 
 ### 從 wheel 安裝
 
-維護者可在專案根目錄執行 `uv build --wheel`，從 `dist/` 取得 wheel。使用者收到檔案後可直接安裝。
+維護者可在專案根目錄執行 `uv build --wheel`，從 `dist/` 取得 wheel。使用者收到檔案後可直接安裝。安裝後從上方快速開始的 `engine=` 那一行接續執行。
 
 ```sh
 python3.12 -m venv .venv
-.venv/bin/python -m pip install ./agent_auto_tuning_sdk-0.1.0-py3-none-any.whl
+.venv/bin/python -m pip install ./agent_auto_tuning_sdk-0.1.1-py3-none-any.whl
 .venv/bin/agent-tune --help
 ```
 
 wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，使用 Git 執行 `agent-tune install-engine` 下載，或在 `init --engine-source` 指定已取得的 checkout。
+
+### 用自有任務試跑
+
+[輪詢範例](examples/polling/README.md) 展示自訂 Agent、editor、選擇器和獨立評分器。從原始碼執行時，在根目錄安裝 SDK，將範例指令中的 `polling/prepare.py` 改為 `examples/polling/prepare.py`，接入說明見[指南](agent_auto_tuning/ledger_example/GUIDE.md)。
+
+### 費用與執行限制
+
+接上付費模型前，在設定檔加入以下欄位。
+
+```json
+{
+  "budget": {
+    "max_usd": 50,
+    "estimates_usd": {"agent_command": 0.09, "editor_command": 0.2, "selection_command": 0, "evaluation_command": 0},
+    "ledger": "round-1.jsonl"
+  },
+  "env": ["ANTHROPIC_API_KEY"],
+  "readable_paths": ["./reference-docs"]
+}
+```
+
+- **`budget`**　每次呼叫前先保留預估費用，加上已用金額超過 `max_usd` 就停止。命令結束後改用 stdout 回報的 `usage.cost_usd`。預估大於 0 的命令成功卻沒回報費用時，視為用量不明並停止。逾時或失敗且沒回報時，以預估費用計入。預估設為 0 代表該命令不使用付費模型。單次實際費用高於預估時，總額可能略微超出上限，預估值宜取偏高的數字。
+- **`ledger`**　同一輪的多次執行指定同一個檔案，就會共用上限。省略時每次執行各自計算，`evaluate` 計入原本的執行。
+- **`env`**　命令只收到 `PATH`、`HOME` 等基本變數與這裡列出的名稱。紀錄不保存變數值。
+- **`readable_paths`**　設定後，Agent 與 editor 只能讀取工作目錄、命令本身的檔案、Python 環境、系統檔案與列出的路徑，讀不到任務檔、答案與其他執行紀錄。不需要額外路徑時設為空陣列。僅支援 macOS，使用系統內建的 `sandbox-exec`。網路與其他本機權限不受限制，不能視為完整沙箱。
+
+未設定 `budget` 或 `readable_paths` 時會顯示警告並照常執行。因費用停止的執行標為 `incomplete`，已完成的紀錄會保留，但不能採用。
+
+### 選候選與採用門檻
+
+在設定檔加入 `acceptance`，條件會隨執行一起保存，之後不能更改。沒有登記的執行仍可查看差異與評估報告，但不能 `apply`。
+
+```json
+{
+  "acceptance": {
+    "validation": {"min_additional_correct": 1, "repeats": 1},
+    "holdout": {"min_additional_correct": 6, "repeats": 3, "manual_rule": "./manual-harness"},
+    "must_not_worsen": ["quality.wrong", "quality.other_content_kept"]
+  }
+}
+```
+
+1. **選候選**　引擎結束後，`run` 用 `validation` 任務比較原版與各候選，凍結答對最多的一個。同分時取 `status` 列出的第一個。內容與原版相同或重複的候選不會重跑。沒有候選勝過原版時就停止，不能進入驗收。
+2. **驗收**　`evaluate` 用 `holdout` 任務比較原版與凍結的候選，結果為 `passed`、`failed` 或 `undetermined`。
+3. **採用**　只有 `passed` 才能 `apply`，沒有略過選項。
+
+| 設定 | 說明 |
+| --- | --- |
+| `min_additional_correct` | 至少要比原版多答對幾題。`holdout` 必填，`validation` 預設為 1 |
+| `repeats` | 每題重跑次數，取多數，須為奇數。`holdout` 必填，`validation` 預設為 1 |
+| `must_not_worsen` | 評分器回傳的 `quality` 或 `behavior` 欄位。數值視為錯誤數，不能增加。布林值不能由 true 變 false。重跑時比較兩邊最差的一次 |
+| `protected_tasks` | 選填。原版答對時，候選也必須答對的 `holdout` 任務 ID |
+| `manual_rule` | 選填。人工規則版本的完整 `harness/` 目錄或 `SKILL.md`，須放在 `project` 外。其他條件都通過後才執行，候選答對的題數不能比它少 |
+| `max_p_value` | 選填，未設定就不檢查。以結果有變的題目做雙尾符號檢定 |
+| `max_cost_ratio` | 選填，未設定就不檢查。候選每題的 Agent 費用除以原版的上限 |
+
+- 評分器必須回傳布林值 `success`。使用內建評分時，參考答案也要包含 `validation` 任務。`acceptance` 需要同時設定 `budget`。
+- 有題目無法判定、修改的檔案缺少載入證據、驗收時有呼叫的費用不明或費用上限用完時，結果為 `undetermined`，同樣不能採用。已確定違反任一條件時為 `failed`。
+- `passed` 與 `failed` 是最終結果，不能重跑。`undetermined` 可以由人排除問題後再執行一次 `evaluate`。
+- 每次使用保留集都會記錄在 `output_dir` 的 `holdout-usage.jsonl`。同一組題目用過時會提醒，是否更換由人決定。
+
+### 可修改的檔案
+
+Harness² 候選只能修改 `systemprompt.md`、`guardrails.md`、`LongTermMEMORY.md`、`tool_descriptions/tool_guidance.md`、`skills/<name>/SKILL.md` 與 `sub_agents/<name>/AGENT.md`。腳本、hooks、plugin 與其他檔案必須和原版相同。試跑前、保留集評估前與 `apply` 前各檢查一次，違規會記錄在執行目錄的 `scope-rejections.jsonl`，不提供略過選項。舊版 SDK 產生的 Harness² 執行沒有這項檢查，須重跑後才能評估或採用。舊版 WikiSkill 執行沒有登記採用門檻，也須重跑後才能採用。
 
 ### 程式碼結構
 
 | 位置 | 職責 |
 | --- | --- |
 | `agent_auto_tuning/engines/` | 原生引擎版本、安裝與 Harness²／WikiSkill adapter |
-| `agent_auto_tuning/runtime/` | 命令執行、工作區快照與歷史 Trace 匯入 |
-| `agent_auto_tuning/review/` | Lesson 與候選差異讀取、獨立評估、候選採用 |
+| `agent_auto_tuning/runtime/` | 命令執行、費用與讀取限制、可修改檔案白名單、工作區快照與歷史 Trace 匯入 |
+| `agent_auto_tuning/review/` | Lesson 與候選差異讀取、驗證集選候選、獨立評估、採用門檻、候選採用 |
 | `agent_auto_tuning/ledger_example/` | 隨套件安裝的可執行帳務範例 |
 
 `agent_auto_tuning/cli.py` 是 `agent-tune` 的命令入口，`setup.py` 負責初始化範例。

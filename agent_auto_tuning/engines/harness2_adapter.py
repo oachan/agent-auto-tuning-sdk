@@ -1,6 +1,7 @@
 """Custom benchmark and command execution for the pinned Harness² workflow."""
 
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -11,23 +12,42 @@ from harness2.core.spec import BenchPrompts, BenchSpec, ChannelSpec
 from harness2.substrate.opencode import OpencodeSubstrate
 
 from ..runtime.commands import harness_evidence, invoke, read_text, response, write_json
+from ..runtime.scope import ScopeViolation, assemble, check_tree, record_rejection
 from ..runtime.workspace import workspace_manifest
 
 
+SCOPE_NOTE = (
+    "\n\n# FILES YOU MAY CHANGE\n\nOnly systemprompt.md, guardrails.md, LongTermMEMORY.md, "
+    "tool_descriptions/tool_guidance.md, skills/<name>/SKILL.md and sub_agents/<name>/AGENT.md inside "
+    "`context/harness/` may be added, changed or removed. Leave every script, hook and plugin exactly as it is. "
+    "A proposal that touches any other file is rejected."
+)
+
+
 class CommandEditor(Proposer):
-    def __init__(self, channel, command, root, timeout):
+    def __init__(self, channel, command, root, timeout, limits, current):
         super().__init__(channel)
         self.command = command
         self.root = root
         self.timeout = timeout
+        self.limits = limits
+        self.current = current
+        self.lock = threading.Lock()
         self.calls = 0
 
     def call(self, mission, context_dir, label, *, harvest=None, **kwargs):
         context = Path(context_dir)
-        self.calls += 1
+        with self.lock:
+            self.calls += 1
+            number = self.calls
+        # Harness² validates the edited tree on this same thread after the call returns.
+        self.current.candidate = {"label": label, "context": str(context)}
+        if harvest:
+            mission += SCOPE_NOTE
         execution = invoke(
             self.command, {"role": "harness2", "label": label, "mission": mission},
-            context, self.root / f"{self.calls:04d}", timeout=self.timeout,
+            context, self.root / f"{number:04d}", name="editor_command", limits=self.limits,
+            timeout=self.timeout,
         )
         result = response(execution)
         return Reply(
@@ -37,11 +57,13 @@ class CommandEditor(Proposer):
 
 
 class CommandBenchmark:
-    def __init__(self, root, tasks, project, command, timeout):
+    def __init__(self, root, tasks, project, command, timeout, limits):
         self.root = root
         self.project = project
         self.command = command
         self.timeout = timeout
+        self.limits = limits
+        self.current = threading.local()
         self.items = {task["id"]: task for task in tasks}
         self.substrate = OpencodeSubstrate()
         channel = ChannelSpec("opencode", "local/command")
@@ -54,6 +76,7 @@ class CommandBenchmark:
         base = tree.read_tree(self.substrate.surface(), project / "harness")
         if not base:
             raise ValueError("harness2 needs a native Harness directory at project/harness")
+        self.base = dict(base)
         tree.write_tree(self.substrate.surface(), base, self.initial)
         self.validate_tree(base)
         for task_id in self.items:
@@ -78,20 +101,28 @@ class CommandBenchmark:
     def validate_tree(self, harness):
         if "systemprompt.md" not in harness:
             raise ValueError("systemprompt.md is required for command bootstrap")
+        try:
+            check_tree(self.base, harness)
+        except ScopeViolation as exc:
+            record_rejection(
+                self.root / "scope-rejections.jsonl", "before-execution",
+                getattr(self.current, "candidate", None), exc.violations,
+            )
+            raise
 
     def execute(self, task_id, harness_dir, run_id, *, timeout=None):
         run = self.root / "executions" / run_id
         workspace = run / "workspace"
         shutil.copytree(self.project, workspace)
-        # Materialize the native tree as a whole, including deletions.
+        # Run what review and adoption will use: the original Harness plus the permitted changes.
         installed = workspace / ".agent-tune-harness"
-        shutil.copytree(harness_dir or self.initial, installed)
+        assemble(self.project / "harness", self.initial, harness_dir or self.initial, installed)
         harness_file = installed / "systemprompt.md"
         manifest = workspace_manifest(installed)
         expected = harness_file.read_bytes()
         task = {**self.items[task_id], "harness_file": ".agent-tune-harness/systemprompt.md"}
         execution = invoke(
-            self.command, task, workspace, run / "command",
+            self.command, task, workspace, run / "command", name="agent_command", limits=self.limits,
             timeout=min(timeout or self.timeout, self.timeout),
         )
         execution["native_run_id"] = run_id
@@ -118,15 +149,15 @@ class CommandBenchmark:
         return {"answer.json": self.deliverable_text(run)}
 
 
-def run(root, settings, tasks, project):
+def run(root, settings, tasks, project, limits):
     options = settings.get("engine_options", {})
     k = options.get("k", 1)
     if type(k) is not int or k < 1:
         raise ValueError("Harness² k must be a positive integer")
-    adapter = CommandBenchmark(root, tasks["train"], project, settings["agent_command"], settings["timeout"])
+    adapter = CommandBenchmark(root, tasks["train"], project, settings["agent_command"], settings["timeout"], limits)
     editor = CommandEditor(
         adapter.spec.channels["proposer"], settings["editor_command"],
-        root / "editors", settings["timeout"],
+        root / "editors", settings["timeout"], limits, adapter.current,
     )
     library = root / "library"
     library.mkdir()

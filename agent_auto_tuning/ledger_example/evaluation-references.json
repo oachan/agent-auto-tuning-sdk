@@ -1,4 +1,5 @@
 {
+  "ledger-validation-1": {"total": 47, "currency": "TWD"},
   "ledger-holdout-1": {"total": 64, "currency": "TWD"},
   "ledger-holdout-2": {"total": 16, "currency": "TWD"}
 }

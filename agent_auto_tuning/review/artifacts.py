@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from ..runtime.commands import load_json, read_text, sha256
+from ..runtime.scope import ScopeViolation, assemble, check_directory, record_rejection
 from ..runtime.workspace import workspace_manifest
 
 
@@ -190,15 +191,51 @@ def fingerprint(path):
     return workspace_manifest(path) if path.is_dir() else sha256(path)
 
 
-def choose_candidate(root, report, candidate_id):
+def assemble_candidates(root, report):
+    """Rebuild each Harness² candidate from the original Harness and record scope violations."""
+    fingerprints, rejected = {}, {}
+    for candidate in native_artifacts(root, report)[0]:
+        source = root / candidate["source"]
+        if candidate["target"] == "harness":
+            destination = _assembled(root, candidate)
+            try:
+                assemble(root / report["initial_project"] / "harness",
+                         root / report["native"] / "initial-harness", source, destination)
+            except ScopeViolation as exc:
+                rejected[candidate["id"]] = exc.violations
+                record_rejection(root / "scope-rejections.jsonl", "before-evaluation", candidate["id"], exc.violations)
+                continue
+            source = destination
+        fingerprints[candidate["id"]] = fingerprint(source)
+    return fingerprints, rejected
+
+
+def _assembled(root, candidate):
+    return root / "candidates" / candidate["id"].replace(":", "__") / "harness"
+
+
+def choose_candidate(root, report, candidate_id, *, viewing=False):
+    """Select a candidate. Only `viewing` may return one that broke the editable scope."""
     candidates, _ = native_artifacts(root, report)
     if candidate_id is None and len(candidates) == 1:
         candidate_id = candidates[0]["id"]
     for candidate in candidates:
         if candidate["id"] == candidate_id:
+            blocked = report.get("rejected_candidates", {}).get(candidate_id)
+            if blocked:
+                if viewing:
+                    return candidate
+                raise ScopeViolation(blocked)
+            if candidate["target"] == "harness":
+                path = _assembled(root, candidate)
+                if not path.is_dir():
+                    raise ValueError("This run predates the editable-scope check. Run the experiment again")
+                candidate = {**candidate, "source": _ref(root, path)}
             expected = report.get("candidate_fingerprints", {}).get(candidate_id)
             if expected is not None and fingerprint(root / candidate["source"]) != expected:
                 raise ValueError("Native candidate changed since the experiment")
+            if candidate["target"] == "harness" and not viewing:
+                check_directory(root / report["initial_project"] / "harness", root / candidate["source"])
             return candidate
     available = ", ".join(candidate["id"] for candidate in candidates) or "(none)"
     raise ValueError(f"Specify --candidate with one of: {available}")
