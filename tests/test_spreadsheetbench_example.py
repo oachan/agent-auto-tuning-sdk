@@ -122,8 +122,9 @@ class ContainerTest(unittest.TestCase):
         for number in range(tasks + 2):
             folder = dataset / f"spreadsheet/{number}"
             folder.mkdir(parents=True)
-            (folder / "1_x_init.xlsx").write_bytes(base64.b64decode(self.init))
-            (folder / "1_x_golden.xlsx").write_bytes(base64.b64decode(self.golden))
+            init, golden = ("initial.xlsx", "golden.xlsx") if number == 0 else ("1_x_init.xlsx", "1_x_golden.xlsx")
+            (folder / init).write_bytes(base64.b64decode(self.init))
+            (folder / golden).write_bytes(base64.b64decode(self.golden))
             rows.append({"id": number, "instruction": "Multiply column A by ten", "answer_position": "B1:B2",
                          "instruction_type": "Cell-Level Manipulation", "spreadsheet_path": f"spreadsheet/{number}"})
         (dataset / "dataset.json").write_text(json.dumps(rows))
