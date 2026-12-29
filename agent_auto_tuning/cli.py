@@ -20,6 +20,7 @@ from .review.evaluation import evaluate, validate_references
 from .review.selection import acceptance_reports, check_training, select_candidate
 from .runtime.commands import load_json, sha256, write_json
 from .runtime.history import draft_lessons, load_history
+from .runtime.lessons import count_usage, describe, for_editor, load_approved_lessons
 from .runtime.limits import BudgetExceeded, Limits, limit_warnings, validate_limits
 from .runtime.scope import check_directory
 from .runtime.workspace import workspace_manifest
@@ -76,7 +77,7 @@ def load_settings(config, engine):
         settings[field] = str((config.parent / settings[field]).resolve())
     if not settings.get("history_only"):
         settings["engine_source"] = str((config.parent / settings["engine_source"]).resolve())
-    for field in ("trace_jsonl", "evaluation_references"):
+    for field in ("trace_jsonl", "evaluation_references", "approved_lessons"):
         if field in settings:
             settings[field] = str((config.parent / settings[field]).resolve())
     if settings.get("evaluation_direction", "maximize") not in ("maximize", "minimize"):
@@ -85,6 +86,8 @@ def load_settings(config, engine):
         raise ValueError("history_only must be a boolean")
     if settings.get("history_only") and not settings.get("trace_jsonl"):
         raise ValueError("history_only requires trace_jsonl")
+    if settings.get("history_only") and "approved_lessons" in settings:
+        raise ValueError("history_only drafts Lessons from traces and cannot load approved_lessons")
     for name in ("agent_command", "editor_command", "selection_command", "evaluation_command"):
         if settings.get("history_only") and name != "editor_command":
             continue
@@ -112,6 +115,12 @@ def prepare_experiment(config, engine):
     if not project.is_dir():
         raise ValueError("Project directory does not exist")
     tasks = load_tasks(settings["tasks"])
+    approved = (None, [])
+    if "approved_lessons" in settings:
+        source = Path(settings["approved_lessons"])
+        if project in source.parents:
+            raise ValueError("approved_lessons must be outside the project, or the Agent could read it")
+        approved = load_approved_lessons(source, tasks)
     history_only = settings.get("history_only", False)
     if engine == "wikiskill" and not tasks["validation"] and not history_only:
         raise ValueError("WikiSkill requires validation tasks")
@@ -135,7 +144,7 @@ def prepare_experiment(config, engine):
         entry = project / ("harness/systemprompt.md" if engine == "harness2" else "SKILL.md")
         if not entry.is_file():
             raise ValueError(f"Missing initial Harness or Skill: {entry}")
-    return settings, tasks, history, adapter, revision, references
+    return settings, tasks, history, adapter, revision, references, approved
 
 
 def _warnings(settings):
@@ -171,7 +180,7 @@ def _snapshot_manual_rule(root, report, initial, target):
 
 
 def run_experiment(config, engine):
-    settings, tasks, history, adapter, revision, references = prepare_experiment(config, engine)
+    settings, tasks, history, adapter, revision, references, (lesson_file, lessons) = prepare_experiment(config, engine)
     project = Path(settings["project"])
     output = Path(settings["output_dir"])
     for warning in _warnings(settings):
@@ -192,7 +201,10 @@ def run_experiment(config, engine):
         "initial_project": "initial-project", "initial_manifest": before,
         "native": "native", "status": "running", "adoption_records": "adoptions",
         "budget": {"command_timeout_seconds": settings["timeout"], "engine_options": settings.get("engine_options", {})},
+        "approved_lessons": describe(lesson_file, lessons),
     }
+    if lesson_file is not None:
+        (root / report["approved_lessons"]["snapshot"]).write_bytes(lesson_file)
     write_json(root / "report.json", report)
     # Held-out task bodies and reference values stay outside both native workflows.
     write_json(root / "tasks.json", tasks)
@@ -222,6 +234,7 @@ def run_experiment(config, engine):
             with (native / "controller.log").open("w", encoding="utf-8") as log, redirect_stdout(log):
                 report["status"] = adapter.run(
                     native, settings, {split: tasks[split] for split in ("train", "validation")}, initial, limits,
+                    for_editor(lessons),
                 )
             if report["status"] == "complete":
                 report["candidate_fingerprints"], report["rejected_candidates"] = assemble_candidates(root, report)
@@ -236,6 +249,7 @@ def run_experiment(config, engine):
         # Native engines may absorb the stop as failed trials, so the budget decides the status.
         report["status"] = "incomplete"
         report["error"] = limits.stopped
+    count_usage(report["approved_lessons"], native)
     report["spending"] = limits.summary()
     report["source_preserved"] = workspace_manifest(project) == before
     write_json(root / "report.json", report)
@@ -253,6 +267,7 @@ def _review(args):
             "spending": report.get("spending"), "rejected_candidates": report.get("rejected_candidates", {}),
             "candidates": [item["id"] for item in candidates], "lesson_count": len(lessons),
             "start_check": report.get("start_check"), "selection": report.get("selection"),
+            "approved_lessons": report.get("approved_lessons"),
             "acceptance": [
                 {"evaluation_id": item["eval_id"], "status": item["acceptance"]["status"]}
                 for item in acceptance_reports(root)
@@ -392,7 +407,7 @@ def main(argv=None):
             print(init_example(args.directory, args.engine_source, args.editor_variant))
             return 0
         if args.action == "check":
-            settings, tasks, _, _, revision, _ = prepare_experiment(args.config, args.engine)
+            settings, tasks, _, _, revision, _, _ = prepare_experiment(args.config, args.engine)
             for warning in _warnings(settings):
                 print(f"Warning: {warning}", file=sys.stderr)
             print(json.dumps({"engine": args.engine, "revision": revision,
@@ -408,6 +423,10 @@ def main(argv=None):
         print(report["error"], file=sys.stderr)
     if report["status"] == "stopped":
         print(_start_message(report["start_check"]), file=sys.stderr)
+    approved = report["approved_lessons"]
+    if any(row["provided"] for row in approved.get("lessons", [])) and not any(
+            row["cited"] for row in approved["lessons"]):
+        print("Warning: the editor received the approved Lessons but cited none of them", file=sys.stderr)
     selection = report.get("selection")
     if selection:
         print(f"Validation: {selection['candidate_id']} is frozen for acceptance" if selection["candidate_id"] else

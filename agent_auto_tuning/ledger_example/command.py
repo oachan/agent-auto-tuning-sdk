@@ -31,6 +31,12 @@ def agent(payload):
     return {"total": total, "currency": "TWD"}
 
 
+def cite(payload):
+    """Name the approved Lessons that support the rule. Without any, the reply stays the same."""
+    refs = [row["revision_id"] for row in payload.get("approved_lessons", []) if row["recommendation"] == RULE]
+    return {"approved_lesson_refs": refs} if refs else {}
+
+
 def edit(payload, variant):
     role = payload["role"]
     if role == "harness2":
@@ -54,7 +60,7 @@ def edit(payload, variant):
         prior = sorted(Path("library").glob("harnesses/*/EXPERIENCE.md"))
         reused = [str(path) for path in prior if RULE in path.read_text(encoding="utf-8")]
         target.write_text(RULE + "\n", encoding="utf-8")
-        return {"text": "<notes>Keep signed amounts throughout the task.</notes>", "lesson_refs": reused}
+        return {"text": "<notes>Keep signed amounts throughout the task.</notes>", "lesson_refs": reused, **cite(payload)}
     context = payload["context"]
     if role == "maintainer":
         sources = [
@@ -71,6 +77,7 @@ def edit(payload, variant):
         "skill": f"# Ledger\n\n{content}\n",
         "note": "Consider the signed ledger pattern.",
         "pattern_refs": [pattern["source_id"]] if variant == "candidate" else [],
+        **(cite(payload) if variant == "candidate" else {}),
     }
 
 
