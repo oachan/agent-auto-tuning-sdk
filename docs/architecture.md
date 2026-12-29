@@ -66,7 +66,7 @@
 | `selection_command` 的評分 | 只有 WikiSkill | 只有 WikiSkill | 不提供 | 自己產生 |
 
 - **「不提供」不等於讀不到。** 沒有設定 `readable_paths` 時，Agent 與 editor 可以讀取執行者能讀的任何檔案，包括執行目錄裡的保留題與答案。
-- **WikiSkill 的 editor 看得到訓練題對錯。** 它的原生流程會把每道訓練題的分數、對錯與回饋交給 editor，第二輪起還會附上先前各輪的驗證平均分數。「不讓 editor 知道訓練題錯在哪裡」目前只在 Harness² 成立。
+- **WikiSkill 的 editor 看得到訓練題對錯。** 它的原生流程會把每道訓練題的分數、對錯與回饋交給 editor，第二輪起還會附上先前各輪的驗證平均分數。「不讓 editor 知道訓練題錯在哪裡」只適用於 Harness²，WikiSkill 保留原生流程。
 
 ## 介面
 
