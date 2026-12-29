@@ -44,6 +44,8 @@ print(json.dumps(result))
 | WikiSkill maintainer | 從 context.training_records 取得 source_id，回傳 {"patterns":[{"name":"名稱","content":"規則","sources":["實際來源 ID"]}]} |
 | WikiSkill proposer | 讀取 context.wiki，回傳 {"skill":"完整新版內容","note":"原因"} 或 {"no_action":true,"note":"原因"}。引用時用 pattern_refs 記錄對應 source_id |
 
+設定 `approved_lessons` 時，Harness² 的編輯任務與 WikiSkill proposer 會多收到同名欄位。把內容交給模型，實際採用時在回覆加上 `"approved_lesson_refs": ["<revision_id>"]`。格式見 SDK 的 README。
+
 ## 4. 評分、判讀與採用
 
 selection_command 收到 task 及字串 output。evaluation_command 另收到 reference 和 execution，內含 run_id、harness_sha256、trace_jsonl。評分器可用 json.loads 解析 output，回傳例如 {"score":1,"success":true}。自訂評估時同步設定 evaluation_version。內建評分器則讀取以任務 ID 為鍵的預期欄位物件，逐欄比對 JSON。登記採用門檻時，train、validation 與 holdout 都要有答案，否則只需要 holdout。
