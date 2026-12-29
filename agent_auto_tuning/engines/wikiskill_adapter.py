@@ -8,7 +8,7 @@ from ..runtime.commands import harness_evidence, invoke, load_json, read_text, r
 from ..runtime.history import materialize_history
 
 
-def run(root, settings, tasks, project, limits):
+def run(root, settings, tasks, project, limits, lessons=()):
     options = settings.get("engine_options", {})
     history_path = root.parent / "history.json"
     history = load_json(history_path) if history_path.is_file() else {}
@@ -85,8 +85,12 @@ def run(root, settings, tasks, project, limits):
             row["output_text"] = read_text(native / row["output"]["file"])
             if row["trace"]:
                 row["trace_text"] = read_text(native / row["trace"]["file"])
+        payload = {"role": phase, "context": context}
+        # The maintainer writes the native Wiki, so approved Lessons go to the proposer only.
+        if lessons and phase == "proposer":
+            payload["approved_lessons"] = lessons
         result = response(invoke(
-            settings["editor_command"], {"role": phase, "context": context},
+            settings["editor_command"], payload,
             workspace, folder / "editor", name="editor_command", limits=limits,
             timeout=settings["timeout"],
         ))

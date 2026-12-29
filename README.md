@@ -119,6 +119,34 @@ wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，�
 - `passed` 與 `failed` 是最終結果，不能重跑。`undetermined` 可以由人排除問題後再執行一次 `evaluate`。
 - 每次使用保留集都會記錄在 `output_dir` 的 `holdout-usage.jsonl`。同一組題目用過時會提醒，是否更換由人決定。
 
+### 載入核准的經驗
+
+在設定檔加入 `approved_lessons`，值為經驗檔路徑，`run` 就會把其中的經驗交給 editor。省略代表關閉，editor 收到的內容與未支援此功能的版本相同。用兩份只差這個欄位的設定檔各執行一次，就能比較有無經驗的差別。
+
+```json
+{
+  "format": "approved-lessons/0.1",
+  "purpose": "optimizer_input",
+  "lessons": [{
+    "lesson_id": "urn:example:lesson:signed-ledger",
+    "revision_id": "urn:example:lesson:signed-ledger:1",
+    "statement": "帳務同時包含收入與退款時，只加總正數會高估淨額。",
+    "recommendation": "Include all signed amounts, including negative amounts.",
+    "applicability": "任務要求計算淨額，且金額以正負號表示方向。",
+    "limitations": ["任務只要求計算收入時不適用。"],
+    "evidence_task_ids": ["ledger-history-1"],
+    "approval": {"approved_by": "reviewer-1", "approved_at": "2026-12-29T00:00:00Z", "expires_at": null, "binding_id": null}
+  }]
+}
+```
+
+- **只載入人指定的版本**　SDK 不會自動挑選，也不會把這一輪產生的 Lesson 自動帶入下一輪。
+- **所有欄位都要填**　未知欄位、空清單、重複的 ID、過期的核准都會在開始前被拒絕。`expires_at` 與 `binding_id` 可為 `null`。`approved_by` 使用代號，不寫 email。檔案須放在 `project` 外。
+- **避免洩漏答案**　`evidence_task_ids` 列出經驗來自哪些任務，與 `validation` 或 `holdout` 重疊就拒絕。這只能比對 ID，換了 ID 的相同題目須由人檢查。
+- **editor 收到的內容**　Harness² 的修改呼叫與 WikiSkill 的 `proposer` 會多收到 `approved_lessons`，只含 `revision_id`、`statement`、`recommendation`、`applicability` 與 `limitations`。選擇、反思與 `maintainer` 不會收到，內容也不會放進原生經驗庫。
+- **引用**　editor 實際採用時，在回覆加上 `approved_lesson_refs`，列出 `revision_id`。自訂 editor 要自行把經驗交給模型並回報引用。全部沒有引用時，`run` 會顯示警告。`examples/` 內的 editor 目前不讀取這個欄位。
+- **紀錄**　執行目錄保存 `approved-lessons.json` 快照。`report.json` 與 `status` 的 `approved_lessons` 列出檔案雜湊、版本，以及每個版本被提供與引用的次數。引用沒有收到的版本會列入 `invalid_references`，不計次。引用不代表該經驗造成改善。
+
 ### 可修改的檔案
 
 Harness² 候選只能修改 `systemprompt.md`、`guardrails.md`、`LongTermMEMORY.md`、`tool_descriptions/tool_guidance.md`、`skills/<name>/SKILL.md` 與 `sub_agents/<name>/AGENT.md`。腳本、hooks、plugin 與其他檔案必須和原版相同。試跑前、保留集評估前與 `apply` 前各檢查一次，違規會記錄在執行目錄的 `scope-rejections.jsonl`，不提供略過選項。舊版 SDK 產生的 Harness² 執行沒有這項檢查，須重跑後才能評估或採用。舊版 WikiSkill 執行沒有登記採用門檻，也須重跑後才能採用。

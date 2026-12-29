@@ -25,13 +25,14 @@ SCOPE_NOTE = (
 
 
 class CommandEditor(Proposer):
-    def __init__(self, channel, command, root, timeout, limits, current):
+    def __init__(self, channel, command, root, timeout, limits, current, lessons=()):
         super().__init__(channel)
         self.command = command
         self.root = root
         self.timeout = timeout
         self.limits = limits
         self.current = current
+        self.lessons = lessons
         self.lock = threading.Lock()
         self.calls = 0
 
@@ -42,10 +43,14 @@ class CommandEditor(Proposer):
             number = self.calls
         # Harness² validates the edited tree on this same thread after the call returns.
         self.current.candidate = {"label": label, "context": str(context)}
+        payload = {"role": "harness2", "label": label, "mission": mission}
         if harvest:
-            mission += SCOPE_NOTE
+            payload["mission"] += SCOPE_NOTE
+            # Only edits receive approved Lessons. Selection and reflection stay unaware of them.
+            if self.lessons:
+                payload["approved_lessons"] = self.lessons
         execution = invoke(
-            self.command, {"role": "harness2", "label": label, "mission": mission},
+            self.command, payload,
             context, self.root / f"{number:04d}", name="editor_command", limits=self.limits,
             timeout=self.timeout,
         )
@@ -149,7 +154,7 @@ class CommandBenchmark:
         return {"answer.json": self.deliverable_text(run)}
 
 
-def run(root, settings, tasks, project, limits):
+def run(root, settings, tasks, project, limits, lessons=()):
     options = settings.get("engine_options", {})
     k = options.get("k", 1)
     if type(k) is not int or k < 1:
@@ -157,7 +162,7 @@ def run(root, settings, tasks, project, limits):
     adapter = CommandBenchmark(root, tasks["train"], project, settings["agent_command"], settings["timeout"], limits)
     editor = CommandEditor(
         adapter.spec.channels["proposer"], settings["editor_command"],
-        root / "editors", settings["timeout"], limits, adapter.current,
+        root / "editors", settings["timeout"], limits, adapter.current, lessons,
     )
     library = root / "library"
     library.mkdir()
