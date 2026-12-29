@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto-Tuning SDK 架構圖</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191a1c);--ink:light-dark(#16181d,#f0f1f3);--soft:light-dark(#555b66,#b4bac5);--line:light-dark(#c9ced6,#4a505b);--lane:light-dark(#f3f5f8,#22252a);--stop:light-dark(#a3341f,#ff9d87);--gate:light-dark(#1f4e8c,#9cc4ff)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:32px 16px 56px}
+h1{font-size:30px;line-height:1.25;margin:0 0 8px}h2{font-size:20px;margin:40px 0 8px}
+p{margin:0 0 12px;max-width:44em}a{color:inherit}
+.scroll{overflow-x:auto}
+.scroll:focus-visible{outline:2px solid var(--gate)}
+svg{display:block;width:100%;min-width:960px;height:auto}
+svg text{fill:var(--ink);font-size:14px}svg .t{font-weight:600;font-size:15px}svg .s{fill:var(--soft);font-size:13px}svg .h{font-weight:600;font-size:16px}
+svg .x{fill:var(--stop);font-weight:600}svg .g{fill:var(--gate)}
+.lane{fill:var(--lane)}.b{fill:var(--bg);stroke:var(--ink);stroke-width:1.3}.stop{fill:var(--bg);stroke:var(--stop);stroke-width:1.3;stroke-dasharray:5 4}
+.bar{fill:var(--bg);stroke:var(--gate);stroke-width:1.6}
+.a{fill:none;stroke:var(--ink);stroke-width:1.3}.as{fill:none;stroke:var(--stop);stroke-width:1.3;stroke-dasharray:5 4}
+.hd{fill:var(--ink)}.hs{fill:var(--stop)}
+.key{color:var(--soft);font-size:14px}
+table{border-collapse:collapse;width:100%;min-width:640px}th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1px solid var(--line)}th{font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Auto-Tuning SDK 架構圖</h1>
+<p>引擎只產生候選。控制層用另外兩組題目選出並驗收候選，最後由人決定是否採用。</p>
+<p class="key">紅色虛線是提早結束，原版都會保留。藍色區塊是所有外部命令必經的執行層。畫面較窄時，圖可以左右捲動。</p>
+<div class="scroll" tabindex="0" role="region" aria-label="調校流程圖，可左右捲動">
+<svg viewBox="0 0 1080 900" role="img" aria-labelledby="d1">
+<title id="d1">調校流程：人準備設定，控制層建立快照並檢查原版，引擎用訓練題產生候選，控制層用驗證題凍結一個候選，再用保留題驗收，通過後由人採用。所有外部命令都經過執行層。</title>
+<defs>
+<marker id="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" class="hd"/></marker>
+<marker id="ms" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L8 4L0 8Z" class="hs"/></marker>
+</defs>
+<rect x="0" y="0" width="230" height="900" class="lane"/><rect x="250" y="0" width="480" height="900" class="lane"/><rect x="850" y="0" width="230" height="900" class="lane"/>
+<text x="16" y="28" class="h">人</text><text x="266" y="28" class="h">SDK 控制層</text><text x="866" y="28" class="h">外部命令</text>
+
+<rect x="750" y="150" width="80" height="620" rx="4" class="bar"/>
+<text x="790" y="180" class="t g" text-anchor="middle">執行層</text>
+<text x="790" y="204" class="s" text-anchor="middle">invoke()</text>
+<text x="790" y="440" class="s" text-anchor="middle">費用上限</text><text x="790" y="464" class="s" text-anchor="middle">環境變數</text><text x="790" y="488" class="s" text-anchor="middle">讀取範圍</text><text x="790" y="512" class="s" text-anchor="middle">執行紀錄</text>
+
+<rect x="16" y="50" width="198" height="74" rx="4" class="b"/><text x="28" y="74" class="t">準備設定與三組題目</text><text x="28" y="95" class="s">先登記採用門檻</text><text x="28" y="114" class="s">與費用上限</text>
+<path d="M214 87H264" class="a" marker-end="url(#m)"/>
+<rect x="266" y="50" width="448" height="74" rx="4" class="b"/><text x="278" y="74" class="t">1　檢查設定，建立快照</text><text x="278" y="98" class="s">核對引擎版本，複製專案、題目與參考答案</text>
+<path d="M490 124V158" class="a" marker-end="url(#m)"/>
+
+<rect x="266" y="160" width="448" height="74" rx="4" class="b"/><text x="278" y="184" class="t">2　開跑檢查</text><text x="278" y="208" class="s">原版做訓練題，至少一題確定答錯才繼續</text>
+<path d="M714 197H748" class="a" marker-end="url(#m)"/><path d="M830 197H864" class="a" marker-end="url(#m)"/>
+<rect x="866" y="160" width="198" height="74" rx="4" class="b"/><text x="878" y="184" class="t">Agent 與評分器</text><text x="878" y="208" class="s">分數只留在控制層</text>
+<path d="M266 197H216" class="as" marker-end="url(#ms)"/>
+<rect x="16" y="160" width="198" height="74" rx="4" class="stop"/><text x="28" y="184" class="x">停止</text><text x="28" y="205" class="s">全對：stopped</text><text x="28" y="224" class="s">無法判定：incomplete</text>
+<path d="M490 234V268" class="a" marker-end="url(#m)"/>
+
+<rect x="266" y="270" width="448" height="138" rx="4" class="b"/><text x="278" y="294" class="t">3　引擎產生候選</text>
+<rect x="278" y="308" width="206" height="86" rx="4" class="b"/><text x="290" y="332" class="t">Harness²（主要）</text><text x="290" y="355" class="s">只收到訓練題</text><text x="290" y="376" class="s">試跑前檢查可修改範圍</text>
+<rect x="496" y="308" width="206" height="86" rx="4" class="b"/><text x="508" y="332" class="t">WikiSkill（擴充）</text><text x="508" y="355" class="s">收到訓練題與驗證題</text><text x="508" y="376" class="s">只改一份 SKILL.md</text>
+<path d="M714 339H748" class="a" marker-start="url(#m)" marker-end="url(#m)"/><path d="M832 339H864" class="a" marker-start="url(#m)" marker-end="url(#m)"/>
+<rect x="866" y="270" width="198" height="138" rx="4" class="b"/><text x="878" y="294" class="t">Agent 與 editor</text><text x="878" y="318" class="s">試跑、修改，反覆進行</text><text x="878" y="346" class="s">WikiSkill 另用</text><text x="878" y="365" class="s">selection_command，</text><text x="878" y="384" class="s">editor 看得到其評分</text>
+<path d="M490 408V442" class="a" marker-end="url(#m)"/>
+
+<rect x="266" y="444" width="448" height="74" rx="4" class="b"/><text x="278" y="468" class="t">4　整理候選</text><text x="278" y="492" class="s">Harness² 候選再次檢查範圍，由原版加上允許的修改組成</text>
+<path d="M490 518V552" class="a" marker-end="url(#m)"/>
+
+<rect x="266" y="554" width="448" height="74" rx="4" class="b"/><text x="278" y="578" class="t">5　用驗證題選候選</text><text x="278" y="602" class="s">比較原版與各候選，最多凍結一個</text>
+<path d="M714 591H748" class="a" marker-end="url(#m)"/><path d="M830 591H864" class="a" marker-end="url(#m)"/>
+<rect x="866" y="554" width="198" height="74" rx="4" class="b"/><text x="878" y="578" class="t">Agent 與評分器</text><text x="878" y="602" class="s">分數只留在控制層</text>
+<path d="M266 578H216" class="as" marker-end="url(#ms)"/>
+<rect x="16" y="554" width="198" height="50" rx="4" class="stop"/><text x="28" y="576" class="x">保留原版</text><text x="28" y="595" class="s">沒有候選勝過原版</text>
+<path d="M490 628V682" class="a" marker-end="url(#m)"/>
+
+<rect x="16" y="622" width="198" height="50" rx="4" class="b"/><text x="28" y="644" class="t">看差異，執行 evaluate</text><text x="28" y="663" class="s">也可以就此停止</text>
+<path d="M214 647H480" class="a" marker-end="url(#m)"/>
+<rect x="266" y="684" width="448" height="74" rx="4" class="b"/><text x="278" y="708" class="t">6　用保留題驗收</text><text x="278" y="732" class="s">比較原版與凍結的候選，套用事先登記的門檻</text>
+<path d="M714 721H748" class="a" marker-end="url(#m)"/><path d="M830 721H864" class="a" marker-end="url(#m)"/>
+<rect x="866" y="684" width="198" height="74" rx="4" class="b"/><text x="878" y="708" class="t">Agent 與評分器</text><text x="878" y="732" class="s">引擎與 editor 不參與</text>
+<path d="M266 721H216" class="as" marker-end="url(#ms)"/>
+<rect x="16" y="690" width="198" height="62" rx="4" class="stop"/><text x="28" y="714" class="x">擋下，不能強制採用</text><text x="28" y="737" class="s">failed 或 undetermined</text>
+<path d="M490 758V806" class="a" marker-end="url(#m)"/><text x="502" y="788" class="s">passed</text>
+
+<rect x="16" y="808" width="198" height="74" rx="4" class="b"/><text x="28" y="832" class="t">決定採用，執行 apply</text><text x="28" y="856" class="s">不會自動採用</text>
+<path d="M214 845H264" class="a" marker-end="url(#m)"/>
+<rect x="266" y="808" width="448" height="74" rx="4" class="b"/><text x="278" y="832" class="t">7　寫入目標專案</text><text x="278" y="856" class="s">確認目標沒有改動，檢查範圍，備份原版並留下收據</text>
+</svg>
+</div>
+<h2>三組題目</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="題目用途表">
+<table>
+<thead><tr><th>題目</th><th>用途</th><th>引擎</th><th>editor</th></tr></thead>
+<tbody>
+<tr><td>訓練題</td><td>開跑檢查，以及產生候選</td><td>收到</td><td>收到。Harness² 沒有評分，WikiSkill 有評分</td></tr>
+<tr><td>驗證題</td><td>選出一個候選</td><td>只有 WikiSkill 收到</td><td>不提供題目。WikiSkill 第二輪起會附上先前的平均分數</td></tr>
+<tr><td>保留題</td><td>只用於最後驗收</td><td>不提供</td><td>不提供</td></tr>
+</tbody>
+</table>
+</div>
+<p style="margin-top:12px">沒有設定 <code>readable_paths</code> 時，Agent 與 editor 仍可能自行讀到保留題與答案。網路與本機帳號權限也沒有限制。</p>
+<p class="key">圖中是已登記採用門檻的流程，對照 <code>main</code> 的 <code>378741c</code>（2026-12-29）。詳細說明見<a href="architecture.md">架構文件</a>。</p>
+</main>
+</body>
+</html>
