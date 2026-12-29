@@ -25,7 +25,7 @@ def position(row):
 
 
 def only(folder, pattern):
-    # One reference file is named after another ID, so match by suffix.
+    # Names vary, such as initial.xlsx or a reference named after another ID.
     found = sorted(folder.glob(pattern))
     if len(found) != 1:
         raise SystemExit(f"Expected one {pattern} in {folder}")
@@ -79,9 +79,9 @@ def main():
         row = rows[task_id]
         folder = dataset / row["spreadsheet_path"]
         workbook = inputs / f"{task_id}.xlsx"
-        shutil.copy2(only(folder, "*_init.xlsx"), workbook)
+        shutil.copy2(only(folder, "*init*.xlsx"), workbook)
         where = position(row)
-        reference = {"workbook": str(workbook), "golden": str(only(folder, "*_golden.xlsx")),
+        reference = {"workbook": str(workbook), "golden": str(only(folder, "*golden.xlsx")),
                      "answer_position": where, "instruction_type": row["instruction_type"]}
         return name, {"id": task_id, "instruction": INSTRUCTION, "input": {
             "question": row["instruction"], "answer_position": where, "workbook": str(workbook),
