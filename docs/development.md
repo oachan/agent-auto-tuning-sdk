@@ -22,9 +22,9 @@ export AGENT_TUNE_TEST_WIKISKILL=$(.venv/bin/agent-tune install-engine wikiskill
 .venv/bin/python -m unittest tests.test_acceptance
 ```
 
-第一行執行全部，第二行只跑一個模組。測試使用假模型，不會產生費用。
+第一行執行全部，第二行只跑一個模組。`test_approved_lessons` 要改用 `discover -s tests -p test_approved_lessons.py`，因為它會匯入同目錄的其他測試。測試使用假模型，不會產生費用。
 
-`378741c` 於 2026-12-30 在 macOS 執行 72 項，68 項通過、4 項略過。略過的是需要 Docker 的 SpreadsheetBench 測試。
+`5cb6c31` 於 2026-12-30 在 macOS 執行 81 項，77 項通過、4 項略過。略過的是需要 Docker 的 SpreadsheetBench 測試。
 
 **略過不等於通過。** 沒有設定引擎路徑時，會略過完整的引擎流程，結果仍顯示 `OK`。提交前要確認略過的項目與原因。
 
@@ -34,6 +34,7 @@ export AGENT_TUNE_TEST_WIKISKILL=$(.venv/bin/agent-tune install-engine wikiskill
 | `test_acceptance`、`test_evaluation` | 選候選、門檻判定、逐題比較 | 無 |
 | `test_limits` | 費用、環境變數、讀取限制、載入證據 | 讀取限制需要 macOS |
 | `test_scope` | 可修改範圍與反例 | 無 |
+| `test_approved_lessons` | 核准經驗的檢查、載入與引用紀錄 | 兩套引擎 |
 | `test_cases` | 案例紀錄 | 無 |
 | `test_experiment` | 早期的隔離執行驗證 | 無 |
 | `test_dummy_agent` | 問答範例 | Harness² |
@@ -50,6 +51,7 @@ export AGENT_TUNE_TEST_WIKISKILL=$(.venv/bin/agent-tune install-engine wikiskill
 | 執行外部命令、載入證據 | `runtime/commands.py` | `test_limits`、`test_native_workflows` |
 | 費用、環境變數、讀取限制 | `runtime/limits.py` | `test_limits` |
 | 可修改的檔案 | `runtime/scope.py` | `test_scope` |
+| 核准的經驗 | `runtime/lessons.py`、`engines/` | `test_approved_lessons` |
 | 歷史紀錄匯入 | `runtime/history.py` | `test_native_workflows` |
 | 開跑檢查、選候選、採用資格 | `review/selection.py` | `test_acceptance` |
 | 門檻計算，不執行命令 | `review/acceptance.py` | `test_acceptance` |
@@ -74,7 +76,7 @@ export AGENT_TUNE_TEST_WIKISKILL=$(.venv/bin/agent-tune install-engine wikiskill
 
 ### 增加引擎
 
-- 在 `ENGINES` 登記版本，並新增 `engines/<名稱>_adapter.py`，提供 `run(root, settings, tasks, project, limits)`。完成時回傳 `"complete"`。
+- 在 `ENGINES` 登記版本，並新增 `engines/<名稱>_adapter.py`，提供 `run(root, settings, tasks, project, limits, lessons=())`。完成時回傳 `"complete"`。
 - 在 `review/artifacts.py` 加入讀取候選與 Lesson 的函式。目前該檔案與 `cli.py` 都有依引擎名稱判斷的分支，需要一併修改。
 
 ## 結束代碼

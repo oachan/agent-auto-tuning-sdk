@@ -1,6 +1,6 @@
 # 架構
 
-說明 SDK 由哪些部分組成、一次調校怎麼進行，以及目前做不到什麼。內容對照 `main` 的 `378741c`（2026-12-29）。
+說明 SDK 由哪些部分組成、一次調校怎麼進行，以及目前做不到什麼。內容對照 `main` 的 `5cb6c31`（2026-12-30）。
 
 [架構圖（HTML）](architecture.html)，下載後用瀏覽器開啟 · [開發指南](development.md) · [開發計畫](plan.md) · [規格](spec.md) · 設定欄位見 [README](../README.md)
 
@@ -62,11 +62,21 @@
 | 驗證題 | 只有 WikiSkill | 不提供 | 當次的一題 | 當次的一題 |
 | 保留題 | 不提供 | 不提供 | 只在驗收時收到當次的一題 | 只在驗收時收到當次的一題 |
 | 參考答案 | 不提供 | 不提供 | 不提供 | 只給 `evaluation_command` |
+| 核准的經驗 | 不提供 | 只給 Harness² 的修改呼叫與 WikiSkill 的 `proposer` | 不提供 | 不提供 |
 | 開跑檢查與驗收的評分 | 不提供 | 不提供 | 不提供 | 自己產生 |
 | `selection_command` 的評分 | 只有 WikiSkill | 只有 WikiSkill | 不提供 | 自己產生 |
 
 - **「不提供」不等於讀不到。** 沒有設定 `readable_paths` 時，Agent 與 editor 可以讀取執行者能讀的任何檔案，包括執行目錄裡的保留題與答案。
 - **WikiSkill 的 editor 看得到訓練題對錯。** 它的原生流程會把每道訓練題的分數、對錯與回饋交給 editor，第二輪起還會附上先前各輪的驗證平均分數。「不讓 editor 知道訓練題錯在哪裡」只適用於 Harness²，WikiSkill 保留原生流程。
+
+### 核准的經驗
+
+設定 `approved_lessons` 後，editor 會多收到一份由人指定且已審閱的經驗。省略就是關閉。
+
+- SDK 不會自動把這一輪的 Lesson 帶入下一輪，核准的經驗也不會放進引擎的原生經驗庫。
+- 開始前會檢查格式、核准期限與來源任務。來源與驗證題或保留題的 ID 重疊時拒絕執行。換了 ID 的相同題目須由人檢查。
+- 選擇、反思與 `maintainer` 不會收到。
+- `report.json` 記錄每個版本被提供與引用的次數。引用不代表帶來改善。
 
 ## 介面
 
@@ -77,8 +87,8 @@
 | 設定欄位 | 收到 | 回傳 |
 | --- | --- | --- |
 | `agent_command` | 任務的 `id`、`instruction`、`input`，以及 `harness_file` | 任務結果 |
-| `editor_command`（Harness²） | `role`、`label`、`mission` | `text`，並直接修改工作目錄的 `harness/` |
-| `editor_command`（WikiSkill） | `role`、`context` | `patterns`、`skill` 或 `no_action` |
+| `editor_command`（Harness²） | `role`、`label`、`mission`，修改呼叫可另有 `approved_lessons` | `text`，並直接修改工作目錄的 `harness/` |
+| `editor_command`（WikiSkill） | `role`、`context`，`proposer` 可另有 `approved_lessons` | `patterns`、`skill` 或 `no_action` |
 | `selection_command`（WikiSkill） | `task`、`output` | `score`，可附 `success`、`feedback` |
 | `evaluation_command` | `task`、`output`、`reference`、`execution` | `score`，可附 `success`、`quality`、`behavior`、`evidence_refs` |
 
@@ -102,6 +112,7 @@ Harness² 候選修改了入口以外的檔案時，Agent 也要寫入 `harness_
 | --- | --- |
 | `report.json` | 設定、引擎版本、狀態、候選指紋、費用與選擇結果 |
 | `initial-project/`、`tasks.json`、`evaluation-references.json` | 開始時的快照 |
+| `approved-lessons.json` | 核准經驗的快照，有設定才建立 |
 | `native/` | 引擎的原生紀錄 |
 | `start-check/`、`selection/` | 開跑檢查與選候選的逐題結果 |
 | `candidates/` | 重新組成的 Harness² 候選 |
@@ -139,6 +150,5 @@ Harness² 候選修改了入口以外的檔案時，Agent 也要寫入 `harness_
 - **`undetermined` 可以一直重跑**　次數不受限制，只在 `holdout-usage.jsonl` 留下紀錄。
 - **保留題重複使用只會提醒**　是否換題由人決定。
 - **跨 SDK 串接**　Trace Normalization SDK 與 Evaluation SDK 的正式串接還沒有驗證。
+- **經驗的效果**　載入與關閉已用寫死規則的 editor 測過，還沒有證據顯示經驗有用。`examples/` 內的 editor 尚未讀取核准的經驗。
 - **30% 開始條件**　SDK 沒有實作，`examples/spreadsheetbench/screen.py` 只是範例工具。
-
-[PR 9](https://github.com/oachan/agent-auto-tuning-sdk/pull/9) 加入由人指定、已審閱的經驗，合併前不屬於上述流程。

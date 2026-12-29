@@ -2,7 +2,7 @@
 
 以 [實作意圖](intent.md) 與 [規格](spec.md) 為準。現有設計與限制見 [架構](architecture.md)，建置與測試方式見 [開發指南](development.md)。
 
-狀態對照 `main` 的 `378741c`（2026-12-29）。
+狀態對照 `main` 的 `5cb6c31`（2026-12-30）。
 
 ## 目前狀態
 
@@ -13,8 +13,7 @@
 | [PR 5](https://github.com/oachan/agent-auto-tuning-sdk/pull/5) | 費用與讀取限制、可修改範圍、用驗證題選候選、採用門檻 |
 | [PR 6](https://github.com/oachan/agent-auto-tuning-sdk/pull/6) | 案例紀錄、原版在訓練題全對時停止 |
 | [PR 7](https://github.com/oachan/agent-auto-tuning-sdk/pull/7)、[PR 8](https://github.com/oachan/agent-auto-tuning-sdk/pull/8) | 問答與 SpreadsheetBench 範例、原版失敗率抽測工具 |
-
-[PR 9](https://github.com/oachan/agent-auto-tuning-sdk/pull/9)（載入核准的經驗）等待合併。
+| [PR 9](https://github.com/oachan/agent-auto-tuning-sdk/pull/9) | 載入由人指定、已審閱的經驗，可關閉以便比較 |
 
 ## 接下來的工作
 
@@ -25,7 +24,7 @@
 | 1 | 選出原版失敗率達 30% 的任務 | 用固定條件抽測一般案例，每題都有判定，失敗率達 30% | 進行中。SpreadsheetBench 兩次抽測合計 97 題錯 15 題，約 15%（95% 信賴區間約 9% 到 24%），未達條件。接著測 LiveMathematicianBench |
 | 2 | 在 SDK 檢查一般案例失敗率，見 [Issue 3](https://github.com/oachan/agent-auto-tuning-sdk/issues/3) | 合成案例 10 題錯 2 題時停止、錯 3 題時繼續，缺少一般案例時說明原因 | 待同意 |
 | 3 | 用真實模型完成一輪 Harness² 調校 | 費用在上限內，保留題得出 `passed` 或 `failed`，並記錄實際用量 | 等待第 1 項，付費執行另需同意 |
-| 4 | 比較有無載入經驗的差別 | 相同題目、預算與模型，只切換是否載入經驗 | 等待 PR 9 與第 3 項 |
+| 4 | 比較有無載入經驗的差別 | 相同題目、預算與模型，只切換是否載入經驗 | 載入功能已完成，等待第 3 項 |
 | 5 | 串接 Trace Normalization SDK 與 Evaluation SDK | 用實際輸出走完匯入與 `evaluate`，核對任務、步驟、版本與缺漏欄位 | 尚未開始 |
 | 6 | 發布新版本 | 更新版本號，在乾淨環境從 wheel 跑完兩套引擎 | 尚未開始 |
 
