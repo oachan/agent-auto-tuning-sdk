@@ -1,0 +1,8 @@
+{"id": "train-two-step", "split": "train", "question": "藍鯨專案的負責人的分機是什麼？", "documents": [{"text": "藍鯨專案的負責人是林晴。藍鯨專案的地點是台北。"}, {"text": "林晴的分機是4821。"}, {"text": "王石的分機是3310。"}], "answer": "4821"}
+{"id": "train-one-step", "split": "train", "question": "王石的分機是什麼？", "documents": [{"text": "王石的分機是3310。"}, {"text": "林晴的分機是4821。"}], "answer": "3310"}
+{"id": "validation-two-step", "split": "validation", "question": "青松專案的地點的郵遞區號是什麼？", "documents": [{"text": "青松專案的地點是花蓮。"}, {"text": "花蓮的郵遞區號是970。"}, {"text": "台北的郵遞區號是100。"}], "answer": "970"}
+{"id": "validation-one-step", "split": "validation", "question": "花蓮的電話區碼是什麼？", "documents": [{"text": "花蓮的電話區碼是03。"}, {"text": "台北的電話區碼是02。"}], "answer": "03"}
+{"id": "holdout-two-step-1", "split": "holdout", "question": "紅杉專案的供應商的付款天數是什麼？", "documents": [{"text": "紅杉專案的供應商是大業公司。"}, {"text": "大業公司的付款天數是45天。"}, {"text": "長河公司的付款天數是30天。"}], "answer": ["45天", "45 天"]}
+{"id": "holdout-two-step-2", "split": "holdout", "question": "白鷺專案的負責人的部門是什麼？", "documents": [{"text": "白鷺專案的負責人是陳遠。"}, {"text": "陳遠的部門是研發部。"}, {"text": "林晴的部門是業務部。"}], "answer": "研發部"}
+{"id": "holdout-three-step", "split": "holdout", "question": "銀杏專案的供應商的窗口的分機是什麼？", "documents": [{"text": "銀杏專案的供應商是長河公司。"}, {"text": "長河公司的窗口是周雨。"}, {"text": "周雨的分機是2207。"}, {"text": "林晴的分機是4821。"}], "answer": "2207"}
+{"id": "holdout-one-step", "split": "holdout", "question": "長河公司的付款天數是什麼？", "documents": [{"text": "長河公司的付款天數是30天。"}, {"text": "大業公司的付款天數是45天。"}], "answer": "30天"}

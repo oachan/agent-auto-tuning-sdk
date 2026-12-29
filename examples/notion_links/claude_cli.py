@@ -9,12 +9,12 @@ from pathlib import Path
 TOOLS = "Read,Edit,Write,Glob,Grep"
 
 
-def session(cli, model, budget, prompt, system):
+def session(cli, model, budget, prompt, system, tools=TOOLS):
     """Return (result, usage, events). Tools cannot run commands or leave the working directory."""
     command = [
         cli, "-p", "--model", model, "--effort", "medium", "--output-format", "stream-json", "--verbose",
         "--restricted", "--safe-mode", "--strict-mcp-config", "--no-session-persistence",
-        "--permission-mode", "acceptEdits", "--tools", TOOLS, "--allowedTools", TOOLS,
+        "--permission-mode", "acceptEdits", "--tools", tools, "--allowedTools", tools,
         "--max-budget-usd", str(budget), "--system-prompt", system,
     ]
     # Sessions are short, so the cheaper five-minute cache is enough.

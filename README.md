@@ -50,6 +50,10 @@ wheel 包含 CLI、引擎 adapter 和帳務範例。原生引擎各有版本，�
 
 [輪詢範例](examples/polling/README.md) 展示自訂 Agent、editor、選擇器和獨立評分器。從原始碼執行時，在根目錄安裝 SDK，將範例指令中的 `polling/prepare.py` 改為 `examples/polling/prepare.py`，接入說明見[指南](agent_auto_tuning/ledger_example/GUIDE.md)。
 
+[dummy agent](examples/dummy_agent/README.md) 是只有一份指令與兩個工具說明的問答 Agent，題目、評分與模型都能替換，適合先驗證調校流程。預設用假模型，不產生費用。
+
+[SpreadsheetBench 範例](examples/spreadsheetbench/README.md) 用公開的 Excel 題目測試，模型寫的程式在隔離容器內執行，並可在調校前先測原版的失敗率。
+
 ### 費用與執行限制
 
 接上付費模型前，在設定檔加入以下欄位。
